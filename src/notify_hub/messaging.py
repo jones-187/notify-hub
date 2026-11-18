@@ -1,13 +1,33 @@
 """把消息交给转发层，并把结果汇总后记进排期层。"""
 
+from dataclasses import dataclass
+
 import anyio
 
 from notify_hub.forwarder import deliver
-from notify_hub.priority import DEFAULT_LEVEL
+from notify_hub.channel_params import DEFAULT_LEVEL
 from notify_hub.store import STATUS_FAILED, STATUS_SENT
 
 # 一个启用中的通道都没有时，消息一条也发不出去，记这个原因。
 NO_ENABLED_CHANNEL_ERROR = "没有启用中的通道"
+
+
+@dataclass(frozen=True)
+class Sent:
+    """一条立即发送消息的结果。
+
+    delivered 是给**机器**看的那个问题的答案：「发出去没有」。
+    只有每条启用中的通道都成功才为真——宁可让调用方以为没发出去而重发一次，
+    也不能让它以为发出去了而丢掉告警。status 是给人看的中文状态。
+    """
+
+    id: int
+    status: str
+    last_error: str | None = None
+
+    @property
+    def delivered(self):
+        return self.status == STATUS_SENT
 
 
 def summarize_deliveries(deliveries):
@@ -24,14 +44,29 @@ def summarize_deliveries(deliveries):
     return status, attempts, last_error
 
 
-async def send_now(store, forwarder, title, body, *, priority=DEFAULT_LEVEL, wait=anyio.sleep):
-    """把一条消息发给所有启用中的通道，返回消息编号。"""
+async def send_now(
+    store,
+    forwarder,
+    title,
+    body,
+    *,
+    priority=DEFAULT_LEVEL,
+    group=None,
+    wait=anyio.sleep,
+):
+    """把一条消息发给所有启用中的通道，返回发送结果（含消息编号）。"""
     channels = store.list_enabled_channels()
     deliveries = await deliver(
-        forwarder, channels, title, body, priority=priority, wait=wait
+        forwarder,
+        channels,
+        title,
+        body,
+        priority=priority,
+        group=group,
+        wait=wait,
     )
     status, attempts, last_error = summarize_deliveries(deliveries)
-    return store.add_message(
+    message_id = store.add_message(
         title,
         body,
         status,
@@ -40,3 +75,4 @@ async def send_now(store, forwarder, title, body, *, priority=DEFAULT_LEVEL, wai
         last_error=last_error,
         priority=priority,
     )
+    return Sent(id=message_id, status=status, last_error=last_error)

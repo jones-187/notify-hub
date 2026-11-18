@@ -5,7 +5,7 @@ import sqlite3
 import apprise
 import pytest
 
-from notify_hub.priority import apply_priority, normalize_priority
+from notify_hub.channel_params import apply_priority, normalize_priority
 from notify_hub.scheduler import tick
 from notify_hub.store import Store
 

@@ -109,8 +109,8 @@ def create_public_app(
 
         返回 {"id": 消息编号}。
         """
-        message_id = await send_now(store, forwarder, title, body, wait=wait)
-        return {"id": message_id}
+        sent = await send_now(store, forwarder, title, body, wait=wait)
+        return {"id": sent.id}
 
     @mcp.tool()
     async def schedule_message(

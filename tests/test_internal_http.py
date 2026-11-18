@@ -90,3 +90,81 @@ async def test_notify_records_failed_channel_and_still_delivers_others(
             "attempts": 4,
         },
     ]
+
+
+async def test_notify_reports_delivered_true_when_every_channel_succeeds(client, store):
+    """调用方要能一眼看出「到底发出去没有」，不必再去查 /messages。"""
+    store.add_channel("fake://ok")
+
+    resp = await client.post(
+        "/notify", json={"title": "标题", "body": "正文"}, headers=AUTH
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["delivered"] is True
+    assert body["status"] == "已发"
+    assert "last_error" not in body
+
+
+async def test_notify_reports_delivered_false_when_a_channel_fails(
+    client, store, forwarder
+):
+    """通道失败仍是 200（不改 HTTP 语义），但 delivered 必须是 false。
+
+    宁可让调用方以为没发出去而重发一次，也不能让它以为发出去了而丢告警。
+    """
+    store.add_channel("fake://ok")
+    store.add_channel("fake://broken")
+    forwarder.fail_urls = {"fake://broken"}
+
+    resp = await client.post(
+        "/notify", json={"title": "标题", "body": "正文"}, headers=AUTH
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["delivered"] is False
+    assert body["status"] == "失败"
+    assert body["last_error"]
+
+
+async def test_notify_carries_group_to_the_forwarder(client, store, forwarder):
+    """分组是从 HTTP 入口一路带到转发层的；具体拼进地址是转发层的事（见 test_group.py）。"""
+    store.add_channel("fake://one")
+    store.add_channel("fake://two")
+
+    resp = await client.post(
+        "/notify",
+        json={"title": "标题", "body": "正文", "group": "StablePool"},
+        headers=AUTH,
+    )
+
+    assert resp.status_code == 200
+    assert [call.get("group") for call in forwarder.calls] == ["StablePool", "StablePool"]
+
+
+async def test_notify_without_group_leaves_channel_address_untouched(
+    client, store, forwarder
+):
+    """不传分组 = 行为完全不变（路由器那条链一个字段都不会少也不会多）。"""
+    store.add_channel("bark://api.example.com/device-key")
+
+    await client.post(
+        "/notify", json={"title": "标题", "body": "正文"}, headers=AUTH
+    )
+
+    assert "group" not in forwarder.calls[0]
+
+
+async def test_notify_with_no_enabled_channel_is_not_delivered(client):
+    """一条通道都没有 = 一条也没发出去，不能因为 all([]) 为真就说“已发”。"""
+    resp = await client.post(
+        "/notify", json={"title": "标题", "body": "正文"}, headers=AUTH
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["delivered"] is False
+    assert body["status"] == "失败"
+    assert body["last_error"] == "没有启用中的通道"

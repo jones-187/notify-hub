@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from notify_hub.priority import DEFAULT_LEVEL
+from notify_hub.channel_params import DEFAULT_LEVEL
 
 # 服务只用一个时区：对外的时间都按它理解、按它回显。
 SHANGHAI = ZoneInfo("Asia/Shanghai")

@@ -23,7 +23,8 @@
 - 对公网只暴露入口一个地址，并且每次请求都要带令牌（[ADR 0002](./docs/adr/0002-expose-only-the-ingress.md)）。
 - 内网穿透用节点小宝。已确认：有 HTTPS，带宽 2 Mbps。
 - 入口给 AI 4 个工具：`send_message`、`schedule_message`、`list_messages`、`cancel_message`。不做“修改”，改一条等于取消旧的加新建一条。
-- 内网端口另开一个普通 HTTP 接口（`POST /notify`），给监控工具和脚本用。
+- 内网端口另开一个普通 HTTP 接口（`POST /notify`），给监控工具和脚本用。它回的不只是消息编号，还有**发出去没有**（`status` / `delivered`）——调用方需要靠它决定要不要重发（[ADR 0007](./docs/adr/0007-group-as-message-param-and-delivery-result.md)）。
+- 一条消息可以带一个可选的分组（`group`），只对认这个参数的通道（Bark）生效。服务只负责带，不负责定，也不做归并或路由（[ADR 0007](./docs/adr/0007-group-as-message-param-and-delivery-result.md)）。
 - 每条消息可以带一个优先级（`low` / `normal` / `high` / `urgent`）。服务只负责把它**带到通道上**，级别由调用方定；仍然不做抑制与静默（[ADR 0005](./docs/adr/0005-carry-priority-in-channel-address.md)）。
 - 投递失败重试 3 次，仍然失败就记一条日志，不改走别的通道。
 - 时区固定 `Asia/Shanghai`。时间落在过去就直接报错，不静默改成“现在发”。

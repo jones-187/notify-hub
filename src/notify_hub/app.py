@@ -10,7 +10,7 @@ from starlette.routing import Route
 
 from notify_hub.messaging import send_now
 from notify_hub.paths import normalize_prefix
-from notify_hub.priority import normalize_priority
+from notify_hub.channel_params import normalize_group, normalize_priority
 from notify_hub.store import message_to_dict
 
 
@@ -45,8 +45,14 @@ def create_app(*, store, forwarder, token, path_prefix="", wait=anyio.sleep):
     prefix：路径前缀（见 paths.normalize_prefix）。空则路径就是 /notify 等。
     wait：重试等待函数，测试注入假的以避免真等。
 
-    请求体除 title / body 外可以带 priority 指定优先级
-    （low / normal / high / urgent，默认 normal），见 priority 模块。
+    请求体除 title / body 外可以带两个可选的通道参数：
+
+    - priority：low / normal / high / urgent（默认 normal），见 channel_params 模块；
+    - group：只对认分组的通道（Bark）生效，其它通道地址原样送出。
+
+    响应体除了消息编号，还带 status（中文状态）与 delivered（机器判定的「发出去没有」）。
+    通道失败仍然是 200：改 HTTP 语义会让现有调用方（只看状态码）误判，
+    所以让调用方按 delivered 判断。
     """
     prefix = normalize_prefix(path_prefix)
     healthz_path = f"{prefix}/healthz"
@@ -63,17 +69,26 @@ def create_app(*, store, forwarder, token, path_prefix="", wait=anyio.sleep):
         data = await request.json()
         try:
             priority = normalize_priority(data.get("priority"))
+            group = normalize_group(data.get("group"))
         except ValueError as error:
             return JSONResponse({"error": str(error)}, status_code=400)
-        message_id = await send_now(
+        sent = await send_now(
             store,
             forwarder,
             data["title"],
             data["body"],
             priority=priority,
+            group=group,
             wait=wait,
         )
-        return JSONResponse({"id": message_id})
+        result = {
+            "id": sent.id,
+            "status": sent.status,
+            "delivered": sent.delivered,
+        }
+        if sent.last_error:
+            result["last_error"] = sent.last_error
+        return JSONResponse(result)
 
     routes = [
         Route(healthz_path, healthz, methods=["GET"]),
