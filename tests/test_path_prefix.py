@@ -20,13 +20,12 @@ TOOLS = {"send_message", "schedule_message", "list_messages", "cancel_message"}
 
 
 @pytest.fixture
-def prefixed_internal(store, forwarder, wait):
+def prefixed_internal(store, forwarder):
     return create_app(
         store=store,
         forwarder=forwarder,
         token=TOKEN,
         path_prefix=PREFIX,
-        wait=wait,
     )
 
 
@@ -74,14 +73,13 @@ async def test_auth_semantics_move_with_the_prefix(prefixed_client):
     assert (await prefixed_client.get(f"{PREFIX}/messages")).status_code == 401
 
 
-async def test_prefix_tolerates_common_spellings(store, forwarder, wait):
+async def test_prefix_tolerates_common_spellings(store, forwarder):
     for spelling in ("/notify-hub", "notify-hub", "/notify-hub/", "notify-hub/"):
         app = create_app(
             store=store,
             forwarder=forwarder,
             token=TOKEN,
             path_prefix=spelling,
-            wait=wait,
         )
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -91,13 +89,12 @@ async def test_prefix_tolerates_common_spellings(store, forwarder, wait):
             assert response.status_code == 200, spelling
 
 
-async def test_public_mcp_lives_under_prefix(store, forwarder, wait, now):
+async def test_public_mcp_lives_under_prefix(store, forwarder, now):
     app = create_public_app(
         store=store,
         forwarder=forwarder,
         token=TOKEN,
         now=lambda: now,
-        wait=wait,
         path_prefix=PREFIX,
     )
     async with app.router.lifespan_context(app):

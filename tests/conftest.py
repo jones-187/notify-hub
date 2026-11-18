@@ -1,3 +1,4 @@
+import threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,12 @@ class FakeForwarder:
         self.calls = []
         self.fail_urls = set()
         self.fail_times = {}
+        # 这些地址的发送会直接抛异常（不是返回失败结果），用来验证一条通道炸了
+        # 不会带走别的通道。
+        self.raise_urls = set()
+        # 设成 threading.Barrier(n) 时，每次发送都要等够 n 个通道同时到达才放行。
+        # 串行发送永远凑不齐 n 个，于是按 timeout 报错——这就是并行的证据。
+        self.barrier = None
 
     def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, group=None):
         call = {
@@ -34,6 +41,11 @@ class FakeForwarder:
         if group is not None:
             call["group"] = group
         self.calls.append(call)
+        if self.barrier is not None:
+            # 超时由 Barrier 自己带（构造时给），这里不再叠一层，免得改一处不生效。
+            self.barrier.wait()
+        if apprise_url in self.raise_urls:
+            raise RuntimeError(f"假转发层炸了：{apprise_url}")
         if apprise_url in self.fail_urls:
             return DeliveryResult(success=False, error=f"发送失败：{apprise_url}")
         if self.fail_times.get(apprise_url, 0) > 0:
@@ -47,16 +59,6 @@ class FakeForwarder:
         for call in self.calls:
             counts[call["apprise_url"]] = counts.get(call["apprise_url"], 0) + 1
         return counts
-
-
-class FakeWait:
-    """假的重试等待：记录每次等待的时长，绝不真的等几十秒。"""
-
-    def __init__(self):
-        self.delays = []
-
-    async def __call__(self, delay):
-        self.delays.append(delay)
 
 
 @pytest.fixture
@@ -75,13 +77,8 @@ def forwarder():
 
 
 @pytest.fixture
-def wait():
-    return FakeWait()
-
-
-@pytest.fixture
-def app(store, forwarder, wait):
-    return create_app(store=store, forwarder=forwarder, token=TOKEN, wait=wait)
+def app(store, forwarder):
+    return create_app(store=store, forwarder=forwarder, token=TOKEN)
 
 
 @pytest.fixture
@@ -98,13 +95,12 @@ def now():
 
 
 @pytest.fixture
-def public_app(store, forwarder, wait, now):
+def public_app(store, forwarder, now):
     return create_public_app(
         store=store,
         forwarder=forwarder,
         token=TOKEN,
         now=lambda: now,
-        wait=wait,
     )
 
 

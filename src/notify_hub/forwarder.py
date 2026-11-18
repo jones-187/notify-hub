@@ -72,10 +72,6 @@ class AppriseForwarder:
         return "; ".join(messages) or "发送失败"
 
 
-# 失败后重试的间隔（秒），逐次递增；共重试 3 次。
-DEFAULT_RETRY_DELAYS = (1.0, 2.0, 4.0)
-
-
 async def deliver(
     forwarder: Forwarder,
     channels,
@@ -84,40 +80,35 @@ async def deliver(
     *,
     priority=DEFAULT_LEVEL,
     group=None,
-    retry_delays=DEFAULT_RETRY_DELAYS,
-    wait=anyio.sleep,
 ):
-    """逐通道发送一条消息，返回每个通道的最终结果。
+    """把一条消息发给每个通道，返回每个通道的结果（顺序与 channels 一致）。
 
-    发送放到线程池里执行，不阻塞请求处理。
-    只有失败的通道会重试：重试间隔取自 retry_delays（递增），
-    成功的通道只发一次，绝不重发。等待函数可注入，测试不真等。
+    **每条通道只尝试一次，绝不重试。** 重发是调用方的策略：只有调用方知道重发的
+    后果（某个监控 30 分钟一轮、路由器从不重发、AI 的提醒是一次性的）。服务替它
+    重试等于拿走这个判断，还会让「请求多久返回」变成不可预测——同步重试曾让最坏
+    等待拉到几十秒，调用方先超时、服务其实还在发，于是同一条消息被推两遍。
+
+    **通道之间并发**：它们互不相干，串行等只让最坏耗时从「最慢的一条」变成「全部之和」。
+    发送放到线程池里执行，不阻塞事件循环。
     """
-    deliveries = []
-    for channel in channels:
-        result, attempts = await _deliver_with_retry(
-            forwarder, channel, title, body, priority, group, retry_delays, wait
-        )
-        deliveries.append(
-            ChannelDelivery(
-                channel_id=channel.id,
-                success=result.success,
-                error=result.error,
-                attempts=attempts,
+    if not channels:
+        return []
+    results = [None] * len(channels)
+
+    async def send_one(index, channel):
+        try:
+            result = await anyio.to_thread.run_sync(
+                forwarder.send, channel.apprise_url, title, body, priority, group
             )
+            succeeded, error = result.success, result.error
+        except Exception as raised:
+            # 一条通道炸了不该带走别的通道：就地转成这条通道的失败结果。
+            succeeded, error = False, str(raised)
+        results[index] = ChannelDelivery(
+            channel_id=channel.id, success=succeeded, error=error, attempts=1
         )
-    return deliveries
 
-
-async def _deliver_with_retry(
-    forwarder: Forwarder, channel, title, body, priority, group, retry_delays, wait
-):
-    attempt = 0
-    while True:
-        result = await anyio.to_thread.run_sync(
-            forwarder.send, channel.apprise_url, title, body, priority, group
-        )
-        attempt += 1
-        if result.success or attempt > len(retry_delays):
-            return result, attempt
-        await wait(retry_delays[attempt - 1])
+    async with anyio.create_task_group() as task_group:
+        for index, channel in enumerate(channels):
+            task_group.start_soon(send_one, index, channel)
+    return results

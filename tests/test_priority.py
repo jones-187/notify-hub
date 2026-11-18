@@ -160,14 +160,14 @@ async def test_internal_notify_rejects_an_unknown_priority_without_sending(
 
 @pytest.mark.anyio
 async def test_scheduled_message_keeps_its_priority_when_it_is_sent(
-    store, forwarder, now, wait
+    store, forwarder, now
 ):
     store.add_channel("fake://one")
     store.schedule_message(
         "标题", "正文", [1], now, now=now, priority="high"
     )
 
-    await tick(store, forwarder, now=lambda: now, wait=wait)
+    await tick(store, forwarder, now=lambda: now)
 
     assert forwarder.calls[0]["priority"] == "high"
 

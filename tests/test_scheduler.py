@@ -109,13 +109,13 @@ def test_schedule_message_stores_pending_message_with_all_columns(store):
     assert stored.channel_results == []
 
 
-async def test_tick_sends_due_message_and_marks_sent(store, forwarder, wait):
+async def test_tick_sends_due_message_and_marks_sent(store, forwarder):
     store.add_channel("fake://one")
     scheduled = datetime(2026, 10, 13, 8, 0, 0, tzinfo=TZ)
     message_id = store.schedule_message("标题", "正文", [1], scheduled)
     clock = FakeClock(scheduled)
 
-    sent = await tick(store, forwarder, now=clock.now, wait=wait)
+    sent = await tick(store, forwarder, now=clock.now)
 
     assert [m.id for m in sent] == [message_id]
     assert forwarder.calls == [
@@ -129,20 +129,20 @@ async def test_tick_sends_due_message_and_marks_sent(store, forwarder, wait):
 
 
 async def test_tick_does_not_send_future_message_until_clock_advances(
-    store, forwarder, wait
+    store, forwarder
 ):
     store.add_channel("fake://one")
     scheduled = datetime(2026, 10, 13, 8, 0, 0, tzinfo=TZ)
     message_id = store.schedule_message("标题", "正文", [1], scheduled)
     clock = FakeClock(datetime(2026, 10, 13, 7, 59, 59, tzinfo=TZ))
 
-    sent = await tick(store, forwarder, now=clock.now, wait=wait)
+    sent = await tick(store, forwarder, now=clock.now)
 
     assert sent == []
     assert forwarder.calls == []
 
     clock.advance(2)
-    sent = await tick(store, forwarder, now=clock.now, wait=wait)
+    sent = await tick(store, forwarder, now=clock.now)
 
     assert [m.id for m in sent] == [message_id]
     assert forwarder.calls == [
@@ -150,14 +150,14 @@ async def test_tick_does_not_send_future_message_until_clock_advances(
     ]
 
 
-async def test_tick_fails_due_message_when_no_enabled_channel(store, forwarder, wait):
+async def test_tick_fails_due_message_when_no_enabled_channel(store, forwarder):
     # 通道被停用后，到点的消息一条也发不出去，要标成失败并写清原因。
     store.add_channel("fake://disabled", enabled=False)
     scheduled = datetime(2026, 10, 13, 8, 0, 0, tzinfo=TZ)
     message_id = store.schedule_message("标题", "正文", [1], scheduled)
     clock = FakeClock(scheduled + timedelta(seconds=1))
 
-    sent = await tick(store, forwarder, now=clock.now, wait=wait)
+    sent = await tick(store, forwarder, now=clock.now)
 
     assert [m.id for m in sent] == [message_id]
     assert forwarder.calls == []
@@ -168,7 +168,7 @@ async def test_tick_fails_due_message_when_no_enabled_channel(store, forwarder, 
 
 
 async def test_restart_recovery_sends_pending_message_from_same_db_file(
-    tmp_path, forwarder, wait
+    tmp_path, forwarder
 ):
     db_path = tmp_path / "notify.db"
     scheduled = datetime(2026, 10, 13, 8, 0, 0, tzinfo=TZ)
@@ -181,31 +181,31 @@ async def test_restart_recovery_sends_pending_message_from_same_db_file(
     restarted = Store(db_path)
     clock = FakeClock(scheduled + timedelta(seconds=1))
 
-    sent = await tick(restarted, forwarder, now=clock.now, wait=wait)
+    sent = await tick(restarted, forwarder, now=clock.now)
 
     assert [m.id for m in sent] == [message_id]
     assert restarted.get_message(message_id).status == STATUS_SENT
 
 
-async def test_tick_sends_at_most_50_messages_per_pass(store, forwarder, wait):
+async def test_tick_sends_at_most_50_messages_per_pass(store, forwarder):
     store.add_channel("fake://one")
     scheduled = datetime(2026, 10, 13, 8, 0, 0, tzinfo=TZ)
     for _ in range(60):
         store.schedule_message("标题", "正文", [1], scheduled)
     clock = FakeClock(scheduled + timedelta(seconds=1))
 
-    first_pass = await tick(store, forwarder, now=clock.now, wait=wait)
+    first_pass = await tick(store, forwarder, now=clock.now)
 
     assert len(first_pass) == 50
     assert len(forwarder.calls) == 50
 
-    second_pass = await tick(store, forwarder, now=clock.now, wait=wait)
+    second_pass = await tick(store, forwarder, now=clock.now)
 
     assert len(second_pass) == 10
     assert len(forwarder.calls) == 60
 
 
-async def test_run_loop_checks_due_messages_every_second(store, forwarder, wait):
+async def test_run_loop_checks_due_messages_every_second(store, forwarder):
     # 循环的节拍（每隔多久检查一次）只有注入的 sleep 能看到；发一条请求看不到
     # “两次检查之间隔了多久”，所以这里保留对等待时长的断言，作为唯一能证明
     # “按 interval 检查”的证据。
@@ -219,14 +219,13 @@ async def test_run_loop_checks_due_messages_every_second(store, forwarder, wait)
             interval=1.0,
             now=clock.now,
             sleep=sleep,
-            wait=wait,
         )
 
     assert sleep.delays == [1.0, 1.0]
 
 
 async def test_run_loop_keeps_event_loop_free_while_cleanup_runs(
-    tmp_path, forwarder, wait
+    tmp_path, forwarder
 ):
     # 清理里的 VACUUM 会重写整库。清理必须放到线程池里跑，否则会挡住事件循环
     # （既挡排期循环也挡请求处理）。用一个会真的阻塞一小会儿的清理，加一个
@@ -250,7 +249,6 @@ async def test_run_loop_keeps_event_loop_free_while_cleanup_runs(
         interval=1.0,
         now=clock.now,
         sleep=sleep_forever,
-        wait=wait,
         cleanup_interval=0.0,
     )
 
@@ -281,7 +279,7 @@ def fill_sent(store, count):
     return ids
 
 
-async def test_run_loop_runs_cleanup_at_configured_interval(tmp_path, forwarder, wait):
+async def test_run_loop_runs_cleanup_at_configured_interval(tmp_path, forwarder):
     db_path = tmp_path / "notify.db"
     store = Store(db_path)
     store.add_channel("fake://one")
@@ -298,7 +296,6 @@ async def test_run_loop_runs_cleanup_at_configured_interval(tmp_path, forwarder,
             interval=1.0,
             now=clock.now,
             sleep=sleep,
-            wait=wait,
             cleanup_interval=3.0,
             max_bytes=MAX_BYTES,
             target_bytes=TARGET_BYTES,

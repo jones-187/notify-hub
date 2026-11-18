@@ -78,7 +78,7 @@ async def test_notify_records_failed_channel_and_still_delivers_others(
     )
     message_id = resp.json()["id"]
 
-    assert forwarder.call_counts() == {"fake://ok": 1, "fake://broken": 4}
+    assert forwarder.call_counts() == {"fake://ok": 1, "fake://broken": 1}
     stored = store.get_message(message_id)
     assert stored.status == "失败"
     assert stored.channel_results == [
@@ -87,7 +87,7 @@ async def test_notify_records_failed_channel_and_still_delivers_others(
             "channel_id": 2,
             "success": False,
             "error": "发送失败：fake://broken",
-            "attempts": 4,
+            "attempts": 1,
         },
     ]
 

@@ -70,6 +70,6 @@ async def test_messages_shows_failure_reason_of_recent_message(
             "channel_id": 1,
             "success": False,
             "error": "发送失败：fake://broken",
-            "attempts": 4,
+            "attempts": 1,
         }
     ]

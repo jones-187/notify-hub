@@ -2,7 +2,6 @@
 
 import secrets
 
-import anyio
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.responses import JSONResponse, PlainTextResponse
@@ -36,14 +35,13 @@ class BearerAuthMiddleware:
         return await self.app(scope, receive, send)
 
 
-def create_app(*, store, forwarder, token, path_prefix="", wait=anyio.sleep):
+def create_app(*, store, forwarder, token, path_prefix=""):
     """构建内网端口的应用。
 
     store：排期层的数据存储。
     forwarder：转发层出口。
     token：bearer 令牌。
     prefix：路径前缀（见 paths.normalize_prefix）。空则路径就是 /notify 等。
-    wait：重试等待函数，测试注入假的以避免真等。
 
     请求体除 title / body 外可以带两个可选的通道参数：
 
@@ -79,7 +77,6 @@ def create_app(*, store, forwarder, token, path_prefix="", wait=anyio.sleep):
             data["body"],
             priority=priority,
             group=group,
-            wait=wait,
         )
         result = {
             "id": sent.id,

@@ -6,7 +6,6 @@
 import secrets
 from typing import Annotated
 
-import anyio
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
@@ -79,7 +78,7 @@ def _parse_or_tool_error(scheduled_at):
 
 
 def create_public_app(
-    *, store, forwarder, token, now=utc_now, wait=anyio.sleep, path_prefix=""
+    *, store, forwarder, token, now=utc_now, path_prefix=""
 ):
     """构建公网端口的应用。
 
@@ -87,7 +86,6 @@ def create_public_app(
     forwarder：转发层出口。
     token：bearer 令牌。
     now：取“现在”的函数，测试注入假的以判断时间是否落在过去。
-    wait：重试等待函数，测试注入假的以避免真等。
     path_prefix：路径前缀（见 paths.normalize_prefix）。空则路径就是 /mcp。
     """
     mcp = MCPServer(
@@ -109,7 +107,7 @@ def create_public_app(
 
         返回 {"id": 消息编号}。
         """
-        sent = await send_now(store, forwarder, title, body, wait=wait)
+        sent = await send_now(store, forwarder, title, body)
         return {"id": sent.id}
 
     @mcp.tool()

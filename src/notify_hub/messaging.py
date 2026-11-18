@@ -2,8 +2,6 @@
 
 from dataclasses import dataclass
 
-import anyio
-
 from notify_hub.forwarder import deliver
 from notify_hub.channel_params import DEFAULT_LEVEL
 from notify_hub.store import STATUS_FAILED, STATUS_SENT
@@ -52,7 +50,6 @@ async def send_now(
     *,
     priority=DEFAULT_LEVEL,
     group=None,
-    wait=anyio.sleep,
 ):
     """把一条消息发给所有启用中的通道，返回发送结果（含消息编号）。"""
     channels = store.list_enabled_channels()
@@ -63,7 +60,6 @@ async def send_now(
         body,
         priority=priority,
         group=group,
-        wait=wait,
     )
     status, attempts, last_error = summarize_deliveries(deliveries)
     message_id = store.add_message(

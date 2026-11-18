@@ -16,10 +16,10 @@ from notify_hub.store import (
 DEFAULT_CLEANUP_INTERVAL = 60.0
 
 
-async def tick(store, forwarder, *, now=utc_now, wait=anyio.sleep, limit=50):
+async def tick(store, forwarder, *, now=utc_now, limit=50):
     """检查一次到期的消息，最多取 limit 条并逐条发送。
 
-    时钟 now 与重试等待 wait 都可注入；发送复用 forwarder.deliver。
+    时钟 now 可注入；发送复用 forwarder.deliver。
     """
     due = store.fetch_due_messages(now(), limit)
     for message in due:
@@ -30,7 +30,6 @@ async def tick(store, forwarder, *, now=utc_now, wait=anyio.sleep, limit=50):
             message.title,
             message.body,
             priority=message.priority,
-            wait=wait,
         )
         status, attempts, last_error = summarize_deliveries(deliveries)
         store.update_message_status(
@@ -46,7 +45,6 @@ async def run_loop(
     interval=1.0,
     now=utc_now,
     sleep=anyio.sleep,
-    wait=anyio.sleep,
     limit=50,
     cleanup_interval=DEFAULT_CLEANUP_INTERVAL,
     max_bytes=DEFAULT_MAX_BYTES,
@@ -60,7 +58,7 @@ async def run_loop(
     """
     last_cleanup = now()
     while True:
-        await tick(store, forwarder, now=now, wait=wait, limit=limit)
+        await tick(store, forwarder, now=now, limit=limit)
         current = now()
         if (current - last_cleanup).total_seconds() >= cleanup_interval:
             await anyio.to_thread.run_sync(
