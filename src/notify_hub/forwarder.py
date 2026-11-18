@@ -31,7 +31,12 @@ class ChannelDelivery:
 
 
 class Forwarder(Protocol):
-    """转发层出口。每个通道每次尝试调用一次。"""
+    """转发层出口。每个通道每次尝试调用一次。
+
+    `group` 是**可选**的消息级参数，代表「这条消息想归到哪个通知分组」。它不是所有
+    通道都有的概念（Bark 有、ntfy 没有），所以实现方必须做到：不认这个参数的通道
+    照常发送，只是不带上它——**绝不能因为某条通道没有分组就把消息丢掉或报错**。
+    """
 
     def send(
         self,
@@ -54,6 +59,8 @@ class AppriseForwarder:
 
     def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, group=None):
         # 两个参数都先翻译进通道地址：Apprise 没有消息级参数，见 channel_params 模块。
+        # apply_group 自己处理「这条通道不认分组」和「调用方没给分组」两种情况，
+        # 都是原样返回地址（消息照发），所以这里不需要分支。
         url = apply_group(apply_priority(apprise_url, priority), group)
         apprise_obj = apprise.Apprise()
         if not apprise_obj.add(url):

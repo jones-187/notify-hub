@@ -51,7 +51,11 @@ async def send_now(
     priority=DEFAULT_LEVEL,
     group=None,
 ):
-    """把一条消息发给所有启用中的通道，返回发送结果（含消息编号）。"""
+    """把一条消息发给所有启用中的通道，返回发送结果（含消息编号）。
+
+    `group` 可选，代表「这条消息想归到哪个通知分组」；它只影响认这个概念的通道
+    （Bark），其余通道照常发送。不传就是什么都不做。
+    """
     channels = store.list_enabled_channels()
     deliveries = await deliver(
         forwarder,

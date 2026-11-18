@@ -11,7 +11,9 @@
 
 分组（`group`，2026-11-18 加的第二个通道参数）让 Bark 把同一个值的通知折叠成一组。
 调用方拿它把不同来源的告警分开（例：名单维护建议 vs 上网健康管控）。
-和优先级一样：不认这个参数的协议（ntfy）地址原样送出，消息照发。
+它和优先级一样是**可选的通道参数**，处理方式也一致：
+不认这个参数的协议（ntfy、mailto、企业微信…）地址原样送出，消息照发；
+调用方不传就更是什么都不做。**没有任何一条通道会因为缺分组而发不出去。**
 """
 
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -55,7 +57,11 @@ _QUERY_PRIORITY = {
     "barks": ("level", _BARK_VALUES),
 }
 
-# 分组是苹果通知分组，只有 Bark 认。不在这里的协议原样送出。
+# **哪些协议的地址能接受 group**。分组是通道相关的概念：Bark 有（iOS 通知分组），
+# ntfy / mailto / 企业微信都没有。不在这里的协议地址原样送出，消息照发——绝不硬塞一个
+# 它不认识的参数。
+# 加新通道时：如果那个协议确实有分组（或类似的分组概念），把它的 scheme 加进来；
+# 拿不准就当没有，保持原样送出。
 _GROUP_SCHEMES = frozenset({"bark", "barks"})
 
 # 分组值会进 URL 查询串：限长 + 拒控制字符，免得一次手滑把地址写坏。
@@ -130,9 +136,13 @@ def apply_priority(apprise_url, level):
 
 
 def apply_group(apprise_url, group):
-    """把分组写进通道地址；不认分组的协议原样返回。
+    """把分组写进通道地址。**分组是可选的，而且不是所有通道都有这个概念。**
 
-    地址上原本就写着的 group 会被覆盖：调用方这次说了算。
+    两种情况下地址原样返回（消息照发，什么都不报错）：
+    - 调用方没给分组（`group` 是 None 或空白）——这是最常见的情况；
+    - 这条通道的协议不认分组（`_GROUP_SCHEMES` 之外的，例如 ntfy、mailto）。
+
+    给了分组、协议也认：地址上原本写着的 group 会被覆盖，以调用方这次的值为准。
     """
     group = normalize_group(group)
     if group is None:

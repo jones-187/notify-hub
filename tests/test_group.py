@@ -89,3 +89,25 @@ async def test_notify_rejects_an_invalid_group_with_400(client, store, group):
     )
 
     assert resp.status_code == 400
+
+
+async def test_group_never_costs_a_channel_its_delivery(client, store, forwarder):
+    """不是所有通道都有分组：不认它的通道照常收到消息，只是不带分组。
+
+    这是分组作为「可选参数」的底线保证——它不能变成一条通道的入场券。
+    """
+    store.add_channel("bark://api.example.com/device-key")
+    store.add_channel("ntfy://ntfy.example.com/topic")
+
+    resp = await client.post(
+        "/notify",
+        json={"title": "标题", "body": "正文", "group": "StablePool"},
+        headers=AUTH,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["delivered"] is True
+    assert {call["apprise_url"] for call in forwarder.calls} == {
+        "bark://api.example.com/device-key",
+        "ntfy://ntfy.example.com/topic",
+    }
