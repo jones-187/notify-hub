@@ -53,13 +53,18 @@ async def test_internal_routes_live_under_prefix(prefixed_client):
     )
     assert response.status_code == 200
 
+    response = await prefixed_client.get(
+        f"{PREFIX}/scopes", headers={"Authorization": f"Bearer {TOKEN}"}
+    )
+    assert response.status_code == 200
+
 
 async def test_bare_paths_are_no_longer_served(prefixed_client):
     # 前缀一设，裸路径就不再提供服务，否则「预留」等于没预留：反代转发时还会撞车。
     # 内网应用的鉴权中间件在最外层，所以未带令牌时裸路径回 401 而不是 404
     # （不告诉外界哪些路径存在）；带上令牌就如实 404。
     auth = {"Authorization": f"Bearer {TOKEN}"}
-    for path in ("/healthz", "/notify", "/messages"):
+    for path in ("/healthz", "/notify", "/messages", "/scopes"):
         tokenless = await prefixed_client.get(path)
         assert tokenless.status_code == 401, path
         with_token = await prefixed_client.get(path, headers=auth)
@@ -71,6 +76,7 @@ async def test_auth_semantics_move_with_the_prefix(prefixed_client):
     assert (await prefixed_client.get(f"{PREFIX}/healthz")).status_code == 200
     # 内网接口搬过去后依然要令牌。
     assert (await prefixed_client.get(f"{PREFIX}/messages")).status_code == 401
+    assert (await prefixed_client.get(f"{PREFIX}/scopes")).status_code == 401
 
 
 async def test_prefix_tolerates_common_spellings(store, forwarder):

@@ -12,10 +12,10 @@
 | 端口 | 路径 | 谁用 | 是否经内网穿透 |
 | --- | --- | --- | --- |
 | 8080 | `/mcp` | AI（pi），对公网 | 是，**只映射这一条** |
-| 8081 | `/notify`、`/healthz`、`/messages` | 监控工具与脚本，只在内网 | 否 |
+| 8081 | `/notify`、`/healthz`、`/messages`、`/scopes` | 监控工具与脚本，只在内网 | 否 |
 
 - **入口**（8080）只挂 MCP，每次请求都要 `Authorization: Bearer <令牌>`。
-- **内网端口**（8081）挂立刻发送、健康检查、只读列表；除 `/healthz` 外都要令牌。
+- **内网端口**（8081）挂立刻发送、健康检查、只读消息列表、只读推送范围查询；除 `/healthz` 外都要令牌。
 
 > 表里的 8080 / 8081 是**宿主机端口默认值**。这两个端口若已被别的服务占用，在 `.env`
 > 里用 `MCP_HOST_PORT` / `INTERNAL_HOST_PORT` 覆盖（见步骤 3）。下文出现 8080 / 8081
@@ -254,6 +254,14 @@ Apprise 单次超时 5 秒，但那不是硬上界：DNS 解析不在这个 time
 
 要发给指定推送范围：在请求体里加 `"scope": "work"`（不传默认 `life`）。
 
+查看有哪些推送范围、每个范围推给哪些通道（只返回编号、类型、是否启用，不返回含密钥的通道地址）：
+
+```powershell
+curl.exe -H "Authorization: Bearer <令牌>" http://127.0.0.1:8081/scopes
+```
+
+返回形如 `{"default_scope": "life", "scopes": {"life": [{"id": 1, "type": "bark", "enabled": true}], "work": [{"id": 3, "type": "wecom", "enabled": true}]}}`。默认范围 `life` 即使没有通道也会出现；未启用的通道也会列出，但 `enabled` 为 `false`。
+
 要让 Bark 在手机上把通知折叠成一组，在请求体里加可选字段 `"group": "某个名字"`（保持原有字段）。
 它和推送范围 `scope` 是两回事：`group` 不改发给谁，只翻译进 Bark 地址的 `group` 查询参数。
 两个字段可以同时传。
@@ -377,7 +385,7 @@ docker compose up -d
 
 | `PATH_PREFIX` | 实际路径 |
 | --- | --- |
-| *（空，默认）* | `/mcp`、`/notify`、`/healthz`、`/messages` |
+| *（空，默认）* | `/mcp`、`/notify`、`/healthz`、`/messages`、`/scopes` |
 | `/notify-hub` | `/notify-hub/mcp`、`/notify-hub/notify`、…… |
 
 为什么这件事重要：以后在一个域名下同时挂多个服务时，反向代理有两种做法——

@@ -67,10 +67,12 @@ async def test_public_port_does_not_serve_internal_routes(public_http):
     )
     healthz = await public_http.get("/healthz")
     messages = await public_http.get("/messages")
+    scopes = await public_http.get("/scopes")
 
     assert notify.status_code == 404
     assert healthz.status_code == 404
     assert messages.status_code == 404
+    assert scopes.status_code == 404
 
 
 async def test_public_port_does_not_expose_oauth_discovery(public_http):

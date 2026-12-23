@@ -70,6 +70,18 @@ def _is_wecom_bot_url(url):
     return parts.hostname == "qyapi.weixin.qq.com" and "/cgi-bin/webhook/send" in parts.path
 
 
+def channel_type(apprise_url):
+    """给查询结果用的通道类型名，不暴露地址本身。"""
+    if _is_wecom_bot_url(apprise_url):
+        return "wecom"
+    scheme = urllib.parse.urlsplit(apprise_url).scheme.lower()
+    if scheme in ("bark", "barks"):
+        return "bark"
+    if scheme in ("ntfy", "ntfys"):
+        return "ntfy"
+    return scheme or "unknown"
+
+
 def _wecom_key(url):
     parts = urllib.parse.urlsplit(url)
     if parts.scheme == "wecombot":

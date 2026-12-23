@@ -17,7 +17,8 @@
 - 通道按**推送范围**选择：`life` 是默认范围（存量通道），`work` 放公司企微通道，一个具体通道可以同时属于多个范围。
   内网 `POST /notify` 与 MCP 的 `send_message` / `schedule_message` 可以传可选字段 `scope`
   （例如 `"work"`）；不传按 `life` 处理。范围不存在或没有启用通道时明确报错，不静默改发
-  （见 [ADR 0008](./docs/adr/0008-route-by-channel-scope.md)）。
+  （见 [ADR 0008](./docs/adr/0008-route-by-channel-scope.md)）。内网 `GET /scopes` 可查有哪些范围、
+  每个范围推给哪些通道（只回编号、类型、是否启用，不回含密钥的地址）。
 - iPhone 继续用 Bark。
 - 部署在 Windows NAS 上，用 Docker。
 - 时间由 AI 换算成绝对时间，再交给服务。

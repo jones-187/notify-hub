@@ -10,7 +10,8 @@ from starlette.routing import Route
 from notify_hub.messaging import send_now
 from notify_hub.paths import normalize_prefix
 from notify_hub.channel_params import normalize_group, normalize_priority
-from notify_hub.store import message_to_dict
+from notify_hub.forwarder import channel_type
+from notify_hub.store import DEFAULT_SCOPE, message_to_dict
 
 
 class BearerAuthMiddleware:
@@ -65,6 +66,24 @@ def create_app(*, store, forwarder, token, path_prefix=""):
             {"messages": [message_to_dict(m) for m in store.list_messages()]}
         )
 
+    async def scopes(request):
+        return JSONResponse(
+            {
+                "default_scope": DEFAULT_SCOPE,
+                "scopes": {
+                    name: [
+                        {
+                            "id": channel.id,
+                            "type": channel_type(channel.apprise_url),
+                            "enabled": channel.enabled,
+                        }
+                        for channel in channels
+                    ]
+                    for name, channels in store.list_scopes().items()
+                },
+            }
+        )
+
     async def notify(request):
         data = await request.json()
         try:
@@ -94,6 +113,7 @@ def create_app(*, store, forwarder, token, path_prefix=""):
         Route(healthz_path, healthz, methods=["GET"]),
         Route(f"{prefix}/notify", notify, methods=["POST"]),
         Route(f"{prefix}/messages", messages, methods=["GET"]),
+        Route(f"{prefix}/scopes", scopes, methods=["GET"]),
     ]
     return Starlette(
         routes=routes,

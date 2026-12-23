@@ -130,6 +130,7 @@ class Channel:
     id: int
     apprise_url: str
     scopes: tuple[str, ...] = (DEFAULT_SCOPE,)
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -227,18 +228,20 @@ class Store:
             id=row["id"],
             apprise_url=row["apprise_url"],
             scopes=scopes or (DEFAULT_SCOPE,),
+            enabled=bool(row["enabled"]),
         )
 
     def list_enabled_channels(self):
         rows = self._conn.execute(
-            "SELECT id, apprise_url, channel_scopes FROM channels"
+            "SELECT id, apprise_url, enabled, channel_scopes FROM channels"
             " WHERE enabled = 1 ORDER BY id"
         ).fetchall()
         return [self._channel_from_row(row) for row in rows]
 
     def list_channels(self):
         rows = self._conn.execute(
-            "SELECT id, apprise_url, channel_scopes FROM channels ORDER BY id"
+            "SELECT id, apprise_url, enabled, channel_scopes FROM channels"
+            " ORDER BY id"
         ).fetchall()
         return [self._channel_from_row(row) for row in rows]
 
@@ -249,11 +252,19 @@ class Store:
             return []
         placeholders = ",".join("?" for _ in ids)
         rows = self._conn.execute(
-            f"SELECT id, apprise_url, channel_scopes FROM channels"
+            f"SELECT id, apprise_url, enabled, channel_scopes FROM channels"
             f" WHERE enabled = 1 AND id IN ({placeholders}) ORDER BY id",
             ids,
         ).fetchall()
         return [self._channel_from_row(row) for row in rows]
+
+    def list_scopes(self):
+        """按推送范围列出所有具体通道（含未启用的），默认范围 life 始终存在。"""
+        scopes = {DEFAULT_SCOPE: []}
+        for channel in self.list_channels():
+            for scope in channel.scopes:
+                scopes.setdefault(scope, []).append(channel)
+        return scopes
 
     def resolve_scope(self, scope=None):
         """把推送范围解析成启用中的具体通道。

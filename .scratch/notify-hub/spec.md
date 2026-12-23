@@ -92,7 +92,7 @@
 
 - 一个进程，两套监听：
   - **公网端口**：只挂 MCP。用官方 Python SDK 做 streamable HTTP，路径 `/mcp`。校验 bearer 令牌。
-  - **内网端口**：`POST /notify`（立刻发一条）、`GET /healthz`、`GET /messages`（只读，方便排查）。除健康检查外都要令牌，因为内网不等于可信。健康检查只回一行 ok，不需要令牌，也不包含敏感信息。
+  - **内网端口**：`POST /notify`（立刻发一条）、`GET /healthz`、`GET /messages`（只读，方便排查）、`GET /scopes`（只读，查有哪些推送范围、每个范围推给哪些通道）。除健康检查外都要令牌，因为内网不等于可信。健康检查只回一行 ok，不需要令牌，也不包含敏感信息。
 - MCP 工具 4 个，英文名：`send_message`、`schedule_message`、`list_messages`、`cancel_message`。不做“修改”，改一条等于取消加新建。
 - 令牌只从环境变量读。生成方式与存放位置写在部署步骤里，不入库、不进 git。
 - 不做反向代理。所有路径预留前缀（例如以后 `/notify` 变成 `/api/notify`），以后加反向代理时服务不用改。
@@ -185,6 +185,9 @@
   两者互不干扰，可以同时传。
 - 排期入口在排期时把范围解析成具体通道编号写入 `messages.channels`，到点由排期循环按编号投递；
   之后调整范围不影响已排期的消息。
+- 查询接口：内网 `GET /scopes` 只读返回 `{"default_scope": "life", "scopes": {范围名: [{"id", "type", "enabled"}]}}`，
+  包含默认范围 `life`（即使没有通道）和所有通道所属的范围（含未启用通道，`enabled=false`）。
+  **只给编号、类型、是否启用，不返回通道地址**（地址含设备 key / 密码 / webhook key）。
 - 实现上支持多对多关系（具体通道可属于多个推送范围）：`channels.channel_scopes` 存 JSON 数组
   （例如 `["life","work"]`），旧库升级时自动补列，存量通道默认归入 `life`。
 - 此前误做的 `name` / `is_default` 列和 `channels` 列表参数已废弃，不属于最终方案。
@@ -207,8 +210,8 @@
 要测的行为：
 
 - 四个 MCP 工具：立刻发、排期、列出、取消；含可选 `scope` 选择、默认 `life` 范围与一个通道属于多个范围。
-- 内网接口：`POST /notify`、`GET /healthz`、`GET /messages`；`POST /notify` 含可选 `group`（Bark 通知分组）、
-  `scope`（推送范围）与投递结果字段。
+- 内网接口：`POST /notify`、`GET /healthz`、`GET /messages`、`GET /scopes`；`POST /notify` 含可选 `group`（Bark 通知分组）、
+  `scope`（推送范围）与投递结果字段；`GET /scopes` 不泄露通道地址。
 - 推送范围路由：`life` 默认、`work` 显式、多范围通道、未知/空/类型不对的范围返回 400 / MCP 错误且不写消息；
   排期时解析成通道编号，之后改范围不影响已排期消息。
 - Bark 通知分组：`group` 是可选参数，只落到 Bark 地址上（Bark 认，ntfy 等原样送出），不落库；与 `scope` 可同传。
