@@ -187,13 +187,14 @@ s.add_channel('ntfy://myuser:mypass@ntfy.sh:443/mytopic')
 s.add_channel('wecombot://你的webhook_key', scopes=['work'])
 print('已添加，当前通道：')
 for c in s.list_enabled_channels():
-    print(c.id, c.scopes, c.apprise_url)
+    print(c.id, c.scopes, c.enabled)
 "
 ```
 
 - 地址里有 `$`、`!` 等 shell 特殊字符时，注意引号；整条 `-c` 用双引号包住时，
   内部字符串用单引号。
-- 这条命令是追加，重复执行会重复加同一行；先查后加。
+- 这条命令是追加，重复执行会重复加同一行；先查后加。打印只给编号、范围和启用状态，
+  **不要把含密钥的 `apprise_url` 打到日志或聊天里**；要查通道清单用内网 `GET /scopes`（更安全）。
 - 不写 `scopes` 的通道默认属于 `life` 范围；公司企微用 `scopes=['work']`，
   默认提醒（`life`）不会发给它。同一个通道可属于多个范围，例如 `scopes=['life', 'work']`。
 - 存量通道（旧库里的行）升级后自动属于 `life`，默认发送行为不变。
@@ -266,7 +267,7 @@ curl -X POST http://127.0.0.1:8081/notify ^
   -d "{\"title\":\"测试\",\"body\":\"来自 NAS\"}"
 ```
 
-Linux/macOS 上把续行符 `^` 换成 `\`。返回 `{"id": 1, "status": "已发", "delivered": true}` 说明两条通道都发出去了。
+Linux/macOS 上把续行符 `^` 换成 `\`。返回 `{"id": 1, "status": "已发", "delivered": true}` 说明所有启用的通道都发出去了。
 
 **不要只看 HTTP 状态码。** 通道失败时这里仍然是 200，但 `delivered` 是 `false`、`status` 是 `失败`，
 `last_error` 带上最后一次失败的原因（Apprise 的原文，不一定包含是哪个通道——要逐通道结果就查 `/messages`
@@ -341,7 +342,9 @@ for url in ['https://api.day.app', 'https://ntfy.sh']:
   ```
 
   `NOTIFY_TOKEN` 这个环境变量要设在**跑 pi 的那台电脑**上（不是 NAS 上）。加完在 pi
-  里 `/reload`。
+  里 `/reload`。如果这台终端想有自己的默认推送范围，按上文「每个终端设置自己的默认 scope（MCP 可选）」
+  在 `~/.pi/agent/mcp.json`（或项目的 `.pi/mcp.json`）里给这个服务加上
+  `X-Notify-Default-Scope` 请求头即可；没加就按 `life` 兜底。
 
 ## 步骤 8（可选）：手动备份，平时不用做
 

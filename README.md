@@ -6,7 +6,7 @@
 
 规格见 [.scratch/notify-hub/spec.md](./.scratch/notify-hub/spec.md)，工单见 [.scratch/notify-hub/issues/](./.scratch/notify-hub/issues/)。
 
-分支：`feat/notify-hub`。
+分支：`master`。
 
 术语见 [GLOSSARY.md](./GLOSSARY.md)。已定的决策见 [docs/adr/](./docs/adr/)。
 
@@ -43,7 +43,7 @@
 
 ## 还没定
 
-- 工单 08（穿透接入与端到端验证）要在 NAS 上做，还没做。
+- 暂无。
 
 ## 参考
 
