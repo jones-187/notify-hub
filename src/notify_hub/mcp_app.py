@@ -9,6 +9,7 @@ from typing import Annotated
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
@@ -55,12 +56,18 @@ PUSH_SCOPE = Annotated[
     Field(
         description=(
             "Optional push scope, for example \"work\" to send only to the "
-            "work scope channels; omit for the default \"life\" scope. "
-            "可选推送范围，例如 \"work\" 只发 work 范围的通道；省略时发默认的 life 范围。"
+            "work scope channels. If omitted, uses the MCP client's configured "
+            "default scope from request header X-Notify-Default-Scope, or the "
+            "default \"life\" scope when that header is not set. "
+            "可选推送范围，例如 \"work\" 只发 work 范围的通道；省略时优先用请求头 "
+            "X-Notify-Default-Scope 配置的默认范围，没配时发默认的 life 范围。"
             "范围不存在、为空、类型不对或范围内没有启用通道时返回错误，不写消息记录。"
         )
     ),
 ]
+
+# 每个终端在自己的 MCP 客户端配置里加这个请求头，就能设置该终端的默认 scope。
+DEFAULT_SCOPE_HEADER = "x-notify-default-scope"
 
 # 静态共享令牌没有 OAuth 授权服务器；issuer_url 是 SDK 必填，这里给占位值。
 # resource_server_url 固定为 None：一旦给它非空值，SDK 就会自动注册一个免令牌的
@@ -89,6 +96,25 @@ def _parse_or_tool_error(scheduled_at):
         raise ToolError(str(exc)) from None
 
 
+def _effective_scope(ctx, explicit_scope):
+    """显式传的 scope 优先；否则读本终端配置的默认 scope 请求头。
+
+    没配请求头返回 None，走原来的 life 兜底；配了但为空直接报错，绝不静默退回 life。
+    """
+    if explicit_scope is not None:
+        return explicit_scope
+    headers = ctx.headers
+    if headers is None:
+        return None
+    raw = headers.get(DEFAULT_SCOPE_HEADER)
+    if raw is None:
+        return None
+    target = raw.strip()
+    if not target:
+        raise ToolError("X-Notify-Default-Scope 不能为空")
+    return target
+
+
 def create_public_app(
     *, store, forwarder, token, now=utc_now, path_prefix=""
 ):
@@ -113,15 +139,18 @@ def create_public_app(
 
     @mcp.tool()
     async def send_message(
-        title: TITLE, body: BODY, scope: PUSH_SCOPE = None
+        title: TITLE, body: BODY, ctx: Context, scope: PUSH_SCOPE = None
     ) -> dict:
         """Send a notification or reminder now.
 
-        立刻发送一条消息，不排期。默认发给 life 推送范围（存量通道）；可传 scope 指定范围，
-        例如 scope="work" 只发 work 范围的公司企微通道。范围不存在或没有启用通道时返回错误。
+        立刻发送一条消息，不排期。不传 scope 时优先用本终端 MCP 请求头
+        X-Notify-Default-Scope 配置的默认推送范围，没配时发默认 life（存量通道）；
+        可传 scope 指定范围，例如 scope="work" 只发 work 范围的公司企微通道。
+        范围不存在或没有启用通道时返回错误。
 
         返回 {"id": 消息编号}。
         """
+        scope = _effective_scope(ctx, scope)
         try:
             sent = await send_now(store, forwarder, title, body, scope=scope)
         except ValueError as error:
@@ -133,11 +162,13 @@ def create_public_app(
         title: TITLE,
         body: BODY,
         scheduled_at: SCHEDULED_AT,
+        ctx: Context,
         scope: PUSH_SCOPE = None,
     ) -> dict:
         """Schedule a notification or reminder to be sent at a later time.
 
-        排期一条消息，到 scheduled_at 指定的绝对时间才发送。默认发给 life 推送范围（存量通道）；
+        排期一条消息，到 scheduled_at 指定的绝对时间才发送。不传 scope 时优先用本终端
+        MCP 请求头 X-Notify-Default-Scope 配置的默认推送范围，没配时发默认 life（存量通道）；
         可传 scope 指定范围，例如 scope="work" 只发 work 范围的公司企微通道。
         排期时就把范围解析成具体通道编号保存，之后调整范围不影响已排期的消息。
 
@@ -151,6 +182,7 @@ def create_public_app(
                 f"发送时间落在过去：{format_shanghai(scheduled)}"
                 f"，当前时间：{format_shanghai(current)}"
             )
+        scope = _effective_scope(ctx, scope)
         try:
             selected = store.resolve_scope(scope)
         except ValueError as error:

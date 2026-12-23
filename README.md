@@ -18,7 +18,8 @@
   内网 `POST /notify` 与 MCP 的 `send_message` / `schedule_message` 可以传可选字段 `scope`
   （例如 `"work"`）；不传按 `life` 处理。范围不存在或没有启用通道时明确报错，不静默改发
   （见 [ADR 0008](./docs/adr/0008-route-by-channel-scope.md)）。内网 `GET /scopes` 可查有哪些范围、
-  每个范围推给哪些通道（只回编号、类型、是否启用，不回含密钥的地址）。
+  每个范围推给哪些通道（只回编号、类型、是否启用，不回含密钥的地址）。MCP 终端可以在本地客户端配置里加
+  请求头 `X-Notify-Default-Scope` 设置该终端的默认范围；显式传入的 `scope` 优先，没配则按 `life` 兜底。
 - iPhone 继续用 Bark。
 - 部署在 Windows NAS 上，用 Docker。
 - 时间由 AI 换算成绝对时间，再交给服务。

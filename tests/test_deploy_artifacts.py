@@ -85,6 +85,7 @@ def test_deploy_doc_covers_required_steps():
         "ntfy://",  # 准备并填通道地址
         "wecombot://",  # 企业微信机器人通道
         "scope",  # 按推送范围选择（life / work）
+        "X-Notify-Default-Scope",  # MCP 终端本地配置默认 scope
         "group",  # Bark 通知分组（保持原有字段）
         "备份",  # 备份数据库文件
         "升级",  # 升级镜像

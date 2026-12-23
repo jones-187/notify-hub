@@ -14,10 +14,11 @@ INITIALIZE_PARAMS = {
 
 
 class McpHttpClient:
-    def __init__(self, http, token, path="/mcp"):
+    def __init__(self, http, token, path="/mcp", headers=None):
         self._http = http
         self._token = token
         self._path = path
+        self._extra_headers = dict(headers or {})
         self._session_id = None
         self._last_id = 0
 
@@ -26,6 +27,7 @@ class McpHttpClient:
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
+            **self._extra_headers,
         }
         if self._session_id is not None:
             headers["mcp-session-id"] = self._session_id

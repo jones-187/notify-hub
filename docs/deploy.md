@@ -219,6 +219,33 @@ curl -X POST http://127.0.0.1:8081/notify ^
 范围不存在、为空、类型不对或范围内没有启用通道时返回 400（不写消息记录）；
 MCP 对应工具返回错误，不会静默改发 `life`。
 
+### 每个终端设置自己的默认 scope（MCP 可选）
+
+不想每次调用 MCP 都显式传 `scope`，可以在**每个终端自己的** MCP 客户端配置里加请求头
+`X-Notify-Default-Scope`。例如 pi 的用户级 `~/.pi/agent/mcp.json`，或某个项目的 `.pi/mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "notify-hub": {
+      "url": "https://<你的域名><PATH_PREFIX>/mcp",
+      "headers": {
+        "Authorization": "Bearer ${NOTIFY_TOKEN}",
+        "X-Notify-Default-Scope": "work"
+      }
+    }
+  }
+}
+```
+
+- 配置一次后，这个终端调用 `send_message` / `schedule_message` 不传 `scope` 时就用 `work`。
+- 调用时显式传 `scope` 仍以显式值为准。
+- 没加这个请求头的终端继续按原来的 `life` 兜底。
+- 请求头配了但为空、范围不存在或该范围没有启用通道时直接报错，不静默改发 `life`，也不写消息记录；
+  显式传了 `scope`（或请求头配了默认值）时，不走「没有任何启用通道就记一条失败消息」的旧兼容路径。
+- 改完配置要让客户端重新连接 MCP（pi 里 `/reload` 或新开会话）。
+- 内网 `POST /notify` 不读这个请求头，那里仍然用请求体的 `scope` 字段。
+
 ## 步骤 6：看日志与健康检查
 
 ```
