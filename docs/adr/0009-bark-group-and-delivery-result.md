@@ -3,9 +3,8 @@
 两条 2026-11-18 的决策，一起写在这里，因为它们来自同一个需求：**让 Stable Pool 的告警从
 「直连 Bark」改成「走 notify-hub」**。要迁移成功，notify-hub 必须能承接两件它原来没有的事。
 
-> 2026-12-23 合并说明：通道分流用的 `group`（`life` / `work`）在 [ADR 0008](./0008-route-by-channel-group.md)
-> 里定稿，占用了 `group` 这个名字。为避免语义冲突，本 ADR 里的 Bark 通知分组对外字段改名为
-> `bark_group`；它在 Bark 地址里写入的查询参数仍然是 `group=…`。
+> 2026-12-23 实现说明：通道分流字段已定名为 `scope`（[ADR 0008](./0008-route-by-channel-scope.md)）；
+> 本 ADR 的 Bark 通知分组字段保持原名 `group`，既有调用方不受影响。两者互不干扰，可以同时传。
 
 ## 背景
 
@@ -19,9 +18,9 @@
 
 原来的 `{"id": ...}` 无法回答第 2 件事：通道全灭时它也是 `200 {"id": 7}`。
 
-## 决策一：`bark_group` 是消息级参数，不是通道配置
+## 决策一：`group` 是消息级参数，不是通道配置
 
-**做法**：`POST /notify` 接受可选字段 `bark_group`，服务在把通道地址交给 Apprise 之前，
+**做法**：`POST /notify` 接受可选字段 `group`，服务在把通道地址交给 Apprise 之前，
 把它翻译进 Bark 地址的查询串 `group=…`——和 [ADR 0005](./0005-carry-priority-in-channel-address.md)
 处理优先级的方式完全一样。
 
@@ -36,12 +35,12 @@
 校验：不给或给空白 => 不改地址；超过 64 字符、含控制字符、**不是字符串** => `400`，不静默截断、
 不改写、不用 `str()` 把别的类型硬转成字面量。
 
-**不落库**：`messages` 表不加 `bark_group` 列。它不影响重发、去重、排序，也不影响 `GET /messages`
-要回答的问题。`priority` 落库是因为排期消息到点还要用它；`bark_group` 没有这个需求。
+**不落库**：`messages` 表不加 `group` 列。它不影响重发、去重、排序，也不影响 `GET /messages`
+要回答的问题。`priority` 落库是因为排期消息到点还要用它；`group` 没有这个需求。
 
-注意它和通道分流用的 `group`（[ADR 0008](./0008-route-by-channel-group.md)）是两回事：
-`group` 决定发给哪些具体通道、会解析成通道编号写进 `messages.channels`；
-`bark_group` 只决定 Bark 在手机上把通知折叠到哪一组，不参与路由。
+注意它和通道分流用的 `scope`（[ADR 0008](./0008-route-by-channel-scope.md)）是两回事：
+`scope` 决定发给哪些具体通道、会解析成通道编号写进 `messages.channels`；
+`group` 只决定 Bark 在手机上把通知折叠到哪一组，不参与路由。
 
 ## 决策二：投递结果放进响应体，不改 HTTP 状态码
 
@@ -69,7 +68,7 @@
 
 ## 后果
 
-- 加第三个通道参数（sound、image…）时，照 `apply_bark_group` 的形状加，不需要新机制。
+- 加第三个通道参数（sound、image…）时，照 `apply_group` 的形状加，不需要新机制。
 - `channel_params.py`（2026-11-18 由 `priority.py` 改名）现在同时管优先级与 Bark 通知分组——
   两个参数共用同一套「翻译进地址」的机械动作。
 - 调用方从此可以按 `delivered` 决定重发，不再依赖「HTTP 200 = 成功」这种错误假设。
@@ -78,6 +77,6 @@
 
 ## 不做
 
-- 不按 Bark 通知分组选通道（通道分流是 `group` 的职责，见 ADR 0008）。
-- 不给 MCP 的 `send_message` / `schedule_message` 开放 `bark_group`（与 `priority` 一致，等有真实需求再加）。
-- 不把 `bark_group` 加进 `messages` 表。
+- 不按 Bark 通知分组选通道（通道分流是 `scope` 的职责，见 ADR 0008）。
+- 不给 MCP 的 `send_message` / `schedule_message` 开放 `group`（与 `priority` 一致，等有真实需求再加）。
+- 不把 `group` 加进 `messages` 表。

@@ -18,8 +18,8 @@ STATUS_SENT = "已发"
 STATUS_FAILED = "失败"
 STATUS_CANCELLED = "已取消"
 
-# 通道分组：默认发给 life（存量通道），公司企微等专用通道放进 work 等其他分组。
-DEFAULT_GROUP = "life"
+# 推送范围：默认发给 life（存量通道），公司企微等专用通道放进 work 等范围。
+DEFAULT_SCOPE = "life"
 
 # 保留上限：数据库文件超过 MAX_BYTES 时清理，降到 TARGET_BYTES 以下。
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024
@@ -103,33 +103,33 @@ def message_to_dict(message):
     }
 
 
-def _normalize_groups(groups):
-    """把通道的分组集合收敛成去重后的字符串列表。"""
-    if groups is None:
-        return [DEFAULT_GROUP]
-    if isinstance(groups, (str, bytes)):
-        raise ValueError("groups 必须是分组名称列表")
+def _normalize_scopes(scopes):
+    """把通道的推送范围集合收敛成去重后的字符串列表。"""
+    if scopes is None:
+        return [DEFAULT_SCOPE]
+    if isinstance(scopes, (str, bytes)):
+        raise ValueError("scopes 必须是范围名称列表")
     clean = []
-    for raw in groups:
+    for raw in scopes:
         if not isinstance(raw, str):
-            raise ValueError("分组名称必须是字符串")
+            raise ValueError("范围名称必须是字符串")
         name = raw.strip()
         if not name:
-            raise ValueError("分组名称不能为空")
+            raise ValueError("范围名称不能为空")
         if name not in clean:
             clean.append(name)
     if not clean:
-        raise ValueError("groups 不能为空")
+        raise ValueError("scopes 不能为空")
     return clean
 
 
 @dataclass(frozen=True)
 class Channel:
-    """通道表的一行（一个具体通道）。apprise_url 是连接地址，groups 是所属分组。"""
+    """通道表的一行（一个具体通道）。apprise_url 是连接地址，scopes 是所属推送范围。"""
 
     id: int
     apprise_url: str
-    groups: tuple[str, ...] = (DEFAULT_GROUP,)
+    scopes: tuple[str, ...] = (DEFAULT_SCOPE,)
 
 
 @dataclass(frozen=True)
@@ -161,7 +161,7 @@ class Store:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 apprise_url TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1,
-                channel_groups TEXT NOT NULL DEFAULT '["life"]'
+                channel_scopes TEXT NOT NULL DEFAULT '["life"]'
             );
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -195,22 +195,22 @@ class Store:
         channel_columns = {
             row["name"] for row in self._conn.execute("PRAGMA table_info(channels)")
         }
-        if "channel_groups" not in channel_columns:
-            # 旧库里的存量通道都属于默认分组 life。
+        if "channel_scopes" not in channel_columns:
+            # 旧库里的存量通道都属于默认推送范围 life。
             self._conn.execute(
-                "ALTER TABLE channels ADD COLUMN channel_groups TEXT NOT NULL"
+                "ALTER TABLE channels ADD COLUMN channel_scopes TEXT NOT NULL"
                 " DEFAULT '[\"life\"]'"
             )
 
-    def add_channel(self, apprise_url, enabled=True, *, groups=None):
-        clean_groups = _normalize_groups(groups)
+    def add_channel(self, apprise_url, enabled=True, *, scopes=None):
+        clean_scopes = _normalize_scopes(scopes)
         cur = self._conn.execute(
-            "INSERT INTO channels (apprise_url, enabled, channel_groups)"
+            "INSERT INTO channels (apprise_url, enabled, channel_scopes)"
             " VALUES (?, ?, ?)",
             (
                 apprise_url,
                 1 if enabled else 0,
-                json.dumps(clean_groups, ensure_ascii=False),
+                json.dumps(clean_scopes, ensure_ascii=False),
             ),
         )
         self._conn.commit()
@@ -219,26 +219,26 @@ class Store:
     @staticmethod
     def _channel_from_row(row):
         try:
-            parsed = json.loads(row["channel_groups"])
-            groups = tuple(item for item in parsed if isinstance(item, str))
+            parsed = json.loads(row["channel_scopes"])
+            scopes = tuple(item for item in parsed if isinstance(item, str))
         except (TypeError, ValueError):
-            groups = ()
+            scopes = ()
         return Channel(
             id=row["id"],
             apprise_url=row["apprise_url"],
-            groups=groups or (DEFAULT_GROUP,),
+            scopes=scopes or (DEFAULT_SCOPE,),
         )
 
     def list_enabled_channels(self):
         rows = self._conn.execute(
-            "SELECT id, apprise_url, channel_groups FROM channels"
+            "SELECT id, apprise_url, channel_scopes FROM channels"
             " WHERE enabled = 1 ORDER BY id"
         ).fetchall()
         return [self._channel_from_row(row) for row in rows]
 
     def list_channels(self):
         rows = self._conn.execute(
-            "SELECT id, apprise_url, channel_groups FROM channels ORDER BY id"
+            "SELECT id, apprise_url, channel_scopes FROM channels ORDER BY id"
         ).fetchall()
         return [self._channel_from_row(row) for row in rows]
 
@@ -249,46 +249,46 @@ class Store:
             return []
         placeholders = ",".join("?" for _ in ids)
         rows = self._conn.execute(
-            f"SELECT id, apprise_url, channel_groups FROM channels"
+            f"SELECT id, apprise_url, channel_scopes FROM channels"
             f" WHERE enabled = 1 AND id IN ({placeholders}) ORDER BY id",
             ids,
         ).fetchall()
         return [self._channel_from_row(row) for row in rows]
 
-    def resolve_group(self, group=None):
-        """把分组名解析成启用中的具体通道。
+    def resolve_scope(self, scope=None):
+        """把推送范围解析成启用中的具体通道。
 
-        group 为 None 时按 life 处理；显式传入的分组不存在或没有启用通道时报错。
-        兼容旧行为：完全没有任何启用通道且没有显式指定分组时返回空列表，
+        scope 为 None 时按 life 处理；显式传入的范围不存在或没有启用通道时报错。
+        兼容旧行为：完全没有任何启用通道且没有显式指定范围时返回空列表，
         由发送路径把消息记为失败并写「没有启用中的通道」。
         """
-        if group is None:
-            target = DEFAULT_GROUP
+        if scope is None:
+            target = DEFAULT_SCOPE
         else:
-            if not isinstance(group, str):
-                raise ValueError("group 必须是分组名称字符串")
-            target = group.strip()
+            if not isinstance(scope, str):
+                raise ValueError("scope 必须是范围名称字符串")
+            target = scope.strip()
             if not target:
-                raise ValueError("group 不能为空")
+                raise ValueError("scope 不能为空")
         enabled = self.list_enabled_channels()
-        matched = [c for c in enabled if target in c.groups]
+        matched = [c for c in enabled if target in c.scopes]
         if matched:
             return matched
-        if group is None and not enabled:
+        if scope is None and not enabled:
             return []
-        raise ValueError(f"分组不存在或没有启用中的通道：{target}")
+        raise ValueError(f"范围不存在或没有启用中的通道：{target}")
 
-    def set_channel_groups(self, channel_id, groups):
-        """覆盖某个具体通道所属的分组。"""
-        clean_groups = _normalize_groups(groups)
+    def set_channel_scopes(self, channel_id, scopes):
+        """覆盖某个具体通道所属的推送范围。"""
+        clean_scopes = _normalize_scopes(scopes)
         row = self._conn.execute(
             "SELECT id FROM channels WHERE id = ?", (channel_id,)
         ).fetchone()
         if row is None:
             raise ValueError(f"通道不存在：{channel_id}")
         self._conn.execute(
-            "UPDATE channels SET channel_groups = ? WHERE id = ?",
-            (json.dumps(clean_groups, ensure_ascii=False), channel_id),
+            "UPDATE channels SET channel_scopes = ? WHERE id = ?",
+            (json.dumps(clean_scopes, ensure_ascii=False), channel_id),
         )
         self._conn.commit()
         return channel_id

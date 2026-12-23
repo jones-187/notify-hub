@@ -15,7 +15,7 @@ import apprise
 
 from notify_hub.channel_params import (
     DEFAULT_LEVEL,
-    apply_bark_group,
+    apply_group,
     apply_priority,
 )
 
@@ -45,11 +45,11 @@ class ChannelDelivery:
 class Forwarder(Protocol):
     """转发层出口。每个通道每次尝试调用一次。
 
-    `bark_group` 是**可选**的消息级参数，代表「这条消息想归到哪个 Bark 通知分组」。
+    `group` 是**可选**的消息级参数，代表「这条消息想归到哪个 Bark 通知分组」。
     它不是所有通道都有的概念（Bark 有、ntfy 没有），所以实现方必须做到：不认这个参数
     的通道照常发送，只是不带上它——**绝不能因为某条通道没有通知分组就把消息丢掉或报错**。
 
-    它和分流用的通道分组 `group`（life / work）不是同一件事：通道分组在入口层已经
+    它和分流用的推送范围 `scope`（life / work）不是同一件事：推送范围在入口层已经
     解析成具体通道，不会传到转发层。
     """
 
@@ -59,7 +59,7 @@ class Forwarder(Protocol):
         title: str,
         body: str,
         priority: str,
-        bark_group: str | None = None,
+        group: str | None = None,
     ) -> DeliveryResult: ...
 
 
@@ -106,13 +106,13 @@ class AppriseForwarder:
         self._timeout = timeout
         self._opener = opener or urllib.request.urlopen
 
-    def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, bark_group=None):
+    def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, group=None):
         if _is_wecom_bot_url(apprise_url):
             return self._send_wecom(apprise_url, title, body)
         # 两个参数都先翻译进通道地址：Apprise 没有消息级参数，见 channel_params 模块。
-        # apply_bark_group 自己处理「这条通道不认通知分组」和「调用方没给」两种情况，
+        # apply_group 自己处理「这条通道不认分组」和「调用方没给分组」两种情况，
         # 都是原样返回地址（消息照发），所以这里不需要分支。
-        url = apply_bark_group(apply_priority(apprise_url, priority), bark_group)
+        url = apply_group(apply_priority(apprise_url, priority), group)
         apprise_obj = apprise.Apprise()
         if not apprise_obj.add(url):
             # 错误信息只回带原始地址：拼过参数的地址里可能有调用方给的通知分组值。
@@ -170,7 +170,7 @@ async def deliver(
     body,
     *,
     priority=DEFAULT_LEVEL,
-    bark_group=None,
+    group=None,
 ):
     """把一条消息发给每个通道，返回每个通道的结果（顺序与 channels 一致）。
 
@@ -194,7 +194,7 @@ async def deliver(
                 title,
                 body,
                 priority,
-                bark_group,
+                group,
             )
             succeeded, error = result.success, result.error
         except Exception as raised:

@@ -84,8 +84,8 @@ def test_deploy_doc_covers_required_steps():
         "bark://",
         "ntfy://",  # 准备并填通道地址
         "wecombot://",  # 企业微信机器人通道
-        "group",  # 按通道分组选择（life / work）
-        "bark_group",  # Bark 通知分组
+        "scope",  # 按推送范围选择（life / work）
+        "group",  # Bark 通知分组（保持原有字段）
         "备份",  # 备份数据库文件
         "升级",  # 升级镜像
         "日志",  # 看日志

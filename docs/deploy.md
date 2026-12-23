@@ -118,10 +118,10 @@ python -c "import secrets; print(secrets.token_hex(32))"
   自己判断的方法：在容器里连宿主机 LAN IP 的任意已发布端口，**超时**就是这个原因；
   而绑 `0.0.0.0` 的服务用 `host.docker.internal` 能连上。
 
-通道按分组选择：不加 `groups` 时默认属于 `life` 分组（存量通道都是 `life`）；
-公司企微这类专用通道放进 `work` 分组（`groups=['work']`），需要时可以同时属于多个分组
-（`groups=['life', 'work']`）。不传 `group` 时发给 `life` 分组的启用通道；传 `group="work"` 只发
-`work` 分组的启用通道。以后加通道就是往通道表里插一行，不改代码、不重建镜像。
+通道按推送范围选择：不加 `scopes` 时默认属于 `life` 范围（存量通道都是 `life`）；
+公司企微这类专用通道放进 `work` 范围（`scopes=['work']`），需要时可以同时属于多个范围
+（`scopes=['life', 'work']`）。不传 `scope` 时发给 `life` 范围的启用通道；传 `scope="work"` 只发
+`work` 范围的启用通道。以后加通道就是往通道表里插一行，不改代码、不重建镜像。
 
 > **自建通道与“人在外面”**：本服务是**寄件人**——它把消息交给通道服务端，再由通道
 > 服务端转给设备。所以自建的 Bark / ntfy 只在**内网可达**，设备一旦离开内网就收不到。
@@ -184,39 +184,39 @@ from notify_hub.store import Store
 s = Store('/data/notify.db')
 s.add_channel('bark://api.day.app/你的device_key')
 s.add_channel('ntfy://myuser:mypass@ntfy.sh:443/mytopic')
-s.add_channel('wecombot://你的webhook_key', groups=['work'])
+s.add_channel('wecombot://你的webhook_key', scopes=['work'])
 print('已添加，当前通道：')
 for c in s.list_enabled_channels():
-    print(c.id, c.groups, c.apprise_url)
+    print(c.id, c.scopes, c.apprise_url)
 "
 ```
 
 - 地址里有 `$`、`!` 等 shell 特殊字符时，注意引号；整条 `-c` 用双引号包住时，
   内部字符串用单引号。
 - 这条命令是追加，重复执行会重复加同一行；先查后加。
-- 不写 `groups` 的通道默认属于 `life` 分组；公司企微用 `groups=['work']`，
-  默认提醒（`life`）不会发给它。同一个通道可属于多个分组，例如 `groups=['life', 'work']`。
+- 不写 `scopes` 的通道默认属于 `life` 范围；公司企微用 `scopes=['work']`，
+  默认提醒（`life`）不会发给它。同一个通道可属于多个范围，例如 `scopes=['life', 'work']`。
 - 存量通道（旧库里的行）升级后自动属于 `life`，默认发送行为不变。
-- 需要改某个通道的分组，用 `s.set_channel_groups(<通道编号>, ['life', 'work'])`。
+- 需要改某个通道的推送范围，用 `s.set_channel_scopes(<通道编号>, ['life', 'work'])`。
 - 想临时关掉某个通道（例如换了手机），把它的 `enabled` 置 0 即可，不用重建容器。
 
-按通道分组发送（内网 `POST /notify` 或 MCP 的 `send_message` / `schedule_message`，可选参数 `group`）：
+按推送范围发送（内网 `POST /notify` 或 MCP 的 `send_message` / `schedule_message`，可选参数 `scope`）：
 
 ```
-# 不传 group：发 life 分组（存量 Bark/ntfy）；只属于 work 的公司企微不会收到
+# 不传 scope：发 life 范围（存量 Bark/ntfy）；只属于 work 的公司企微不会收到
 curl -X POST http://127.0.0.1:8081/notify ^
   -H "Authorization: Bearer <令牌>" ^
   -H "Content-Type: application/json" ^
   -d "{\"title\":\"测试\",\"body\":\"来自 NAS\"}"
 
-# 传 group="work"：只发 work 分组（例如只发企微公司通道）
+# 传 scope="work"：只发 work 范围（例如只发企微公司通道）
 curl -X POST http://127.0.0.1:8081/notify ^
   -H "Authorization: Bearer <令牌>" ^
   -H "Content-Type: application/json" ^
-  -d "{\"title\":\"测试\",\"body\":\"只发企微\",\"group\":\"work\"}"
+  -d "{\"title\":\"测试\",\"body\":\"只发企微\",\"scope\":\"work\"}"
 ```
 
-分组不存在、为空、类型不对或分组下没有启用通道时返回 400（不写消息记录）；
+范围不存在、为空、类型不对或范围内没有启用通道时返回 400（不写消息记录）；
 MCP 对应工具返回错误，不会静默改发 `life`。
 
 ## 步骤 6：看日志与健康检查
@@ -252,12 +252,13 @@ Apprise 单次超时 5 秒，但那不是硬上界：DNS 解析不在这个 time
 ⚠️ **服务不替你重试。** 一条通道一次尝试，失败就是失败（`delivered: false`）。
 要重发几次、隔多久，由你按自己的语义决定——只有你知道这条通知晚到还有没有意义。
 
-要发给指定通道分组：在请求体里加 `"group": "work"`（不传默认 `life`）。
+要发给指定推送范围：在请求体里加 `"scope": "work"`（不传默认 `life`）。
 
-要让 Bark 在手机上把通知折叠成一组，在请求体里加可选字段 `"bark_group": "某个名字"`。
-它和通道分组 `group` 是两回事：`bark_group` 不改发给谁，只翻译进 Bark 地址的 `group` 查询参数。
+要让 Bark 在手机上把通知折叠成一组，在请求体里加可选字段 `"group": "某个名字"`（保持原有字段）。
+它和推送范围 `scope` 是两回事：`group` 不改发给谁，只翻译进 Bark 地址的 `group` 查询参数。
+两个字段可以同时传。
 
-`bark_group` 是**可选的，而且只有部分通道认它**（目前只有 Bark；ntfy、企业微信没有这个概念）。
+`group` 是**可选的，而且只有部分通道认它**（目前只有 Bark；ntfy、企业微信没有这个概念）。
 不填就不折叠；填了也不会影响不认它的通道——那些通道照常收到消息，只是不带通知分组。
 **缺这个字段绝不会导致消息发不出去。**
 

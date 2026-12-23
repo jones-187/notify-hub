@@ -50,24 +50,24 @@ async def send_now(
     *,
     priority=DEFAULT_LEVEL,
     group=None,
-    bark_group=None,
+    scope=None,
 ):
-    """把一条消息发给 `group` 分组解析出的通道，返回发送结果（含消息编号）。
+    """把一条消息发给 `scope` 推送范围解析出的通道，返回发送结果（含消息编号）。
 
-    group 是通道分组（默认 life，例如 work），在 store.resolve_group 里解析成具体通道；
-    分组不存在或没有启用通道时抛出 ValueError，由入口转成 400 / ToolError。
+    scope 是推送范围（默认 life，例如 work），在 store.resolve_scope 里解析成具体通道；
+    范围不存在或没有启用通道时抛出 ValueError，由入口转成 400 / ToolError。
 
-    bark_group 可选，是 Bark 的通知分组（手机端折叠用）；只影响认这个概念的通道
+    group 可选，是 Bark 的通知分组（手机端折叠用）；只影响认这个概念的通道
     （Bark），其余通道照常发送。不传就是什么都不做。
     """
-    channels = store.resolve_group(group)
+    channels = store.resolve_scope(scope)
     deliveries = await deliver(
         forwarder,
         channels,
         title,
         body,
         priority=priority,
-        bark_group=bark_group,
+        group=group,
     )
     status, attempts, last_error = summarize_deliveries(deliveries)
     message_id = store.add_message(

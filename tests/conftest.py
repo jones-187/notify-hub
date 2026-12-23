@@ -30,7 +30,7 @@ class FakeForwarder:
         # 串行发送永远凑不齐 n 个，于是按 timeout 报错——这就是并行的证据。
         self.barrier = None
 
-    def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, bark_group=None):
+    def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, group=None):
         call = {
             "apprise_url": apprise_url,
             "title": title,
@@ -38,8 +38,8 @@ class FakeForwarder:
             "priority": priority,
         }
         # Bark 通知分组是可选的：没给就不出现在记录里，断言才能分清「没传」与「传了 None」。
-        if bark_group is not None:
-            call["bark_group"] = bark_group
+        if group is not None:
+            call["group"] = group
         self.calls.append(call)
         if self.barrier is not None:
             # 超时由 Barrier 自己带（构造时给），这里不再叠一层，免得改一处不生效。

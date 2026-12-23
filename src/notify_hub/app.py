@@ -9,7 +9,7 @@ from starlette.routing import Route
 
 from notify_hub.messaging import send_now
 from notify_hub.paths import normalize_prefix
-from notify_hub.channel_params import normalize_bark_group, normalize_priority
+from notify_hub.channel_params import normalize_group, normalize_priority
 from notify_hub.store import message_to_dict
 
 
@@ -46,9 +46,9 @@ def create_app(*, store, forwarder, token, path_prefix=""):
     请求体除 title / body 外可以带这些可选字段：
 
     - priority：low / normal / high / urgent（默认 normal），见 channel_params 模块；
-    - group：通道分组（默认 life，例如 work / life），决定发给哪些具体通道；
-      分组不存在、为空或类型不对返回 400，不写消息记录；
-    - bark_group：只对认 Bark 通知分组的通道（Bark）生效，其它通道地址原样送出。
+    - scope：推送范围（默认 life，例如 work / life），决定发给哪些具体通道；
+      范围不存在、为空或类型不对返回 400，不写消息记录；
+    - group：Bark 通知分组，只对认这个参数的通道（Bark）生效，其它通道地址原样送出。
 
     响应体除了消息编号，还带 status（中文状态）与 delivered（机器判定的「发出去没有」）。
     通道失败仍然是 200：改 HTTP 语义会让现有调用方（只看状态码）误判，
@@ -69,15 +69,15 @@ def create_app(*, store, forwarder, token, path_prefix=""):
         data = await request.json()
         try:
             priority = normalize_priority(data.get("priority"))
-            bark_group = normalize_bark_group(data.get("bark_group"))
+            group = normalize_group(data.get("group"))
             sent = await send_now(
                 store,
                 forwarder,
                 data["title"],
                 data["body"],
                 priority=priority,
-                group=data.get("group"),
-                bark_group=bark_group,
+                group=group,
+                scope=data.get("scope"),
             )
         except ValueError as error:
             return JSONResponse({"error": str(error)}, status_code=400)
