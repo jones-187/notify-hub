@@ -2,7 +2,7 @@
 
 自建的提醒与通知服务。目标：让 AI 在指定的时间，把一条消息发到我的所有设备。
 
-状态：**代码已写完，本地测试 87 个全绿（2026-10-13）**。部署步骤见 [docs/deploy.md](./docs/deploy.md)。
+状态：**代码已写完，本地测试全绿（2026-12-23）**。部署步骤见 [docs/deploy.md](./docs/deploy.md)。
 
 规格见 [.scratch/notify-hub/spec.md](./.scratch/notify-hub/spec.md)，工单见 [.scratch/notify-hub/issues/](./.scratch/notify-hub/issues/)。
 
@@ -13,7 +13,11 @@
 ## 已定
 
 - 只做通知。不做去重、不做静默，这两件事交给监控工具（[ADR 0004](./docs/adr/0004-delivery-only-no-dedup.md)）。
-- 通道要能扩展。现在有 Bark 和 ntfy，以后可能加企业微信。
+- 通道要能扩展。现在有 Bark、ntfy 和企业微信机器人，以后还能继续加。
+- 通道按分组选择：`life` 是默认分组（存量通道），`work` 放公司企微通道，一个具体通道可以同时属于多个分组。
+  内网 `POST /notify` 与 MCP 的 `send_message` / `schedule_message` 可以传可选字段 `group`
+  （例如 `"work"`）；不传按 `life` 处理。分组不存在或没有启用通道时明确报错，不静默改发
+  （见 [ADR 0008](./docs/adr/0008-route-by-channel-group.md)）。
 - iPhone 继续用 Bark。
 - 部署在 Windows NAS 上，用 Docker。
 - 时间由 AI 换算成绝对时间，再交给服务。
@@ -23,14 +27,14 @@
 - 对公网只暴露入口一个地址，并且每次请求都要带令牌（[ADR 0002](./docs/adr/0002-expose-only-the-ingress.md)）。
 - 内网穿透用节点小宝。已确认：有 HTTPS，带宽 2 Mbps。
 - 入口给 AI 4 个工具：`send_message`、`schedule_message`、`list_messages`、`cancel_message`。不做“修改”，改一条等于取消旧的加新建一条。
-- 内网端口另开一个普通 HTTP 接口（`POST /notify`），给监控工具和脚本用。它回的不只是消息编号，还有**发出去没有**（`status` / `delivered`）——调用方需要靠它决定要不要重发（[ADR 0007](./docs/adr/0007-group-as-message-param-and-delivery-result.md)）。
-- 一条消息可以带一个可选的分组（`group`），只对认这个参数的通道（Bark）生效。服务只负责带，不负责定，也不做归并或路由（[ADR 0007](./docs/adr/0007-group-as-message-param-and-delivery-result.md)）。
+- 内网端口另开一个普通 HTTP 接口（`POST /notify`），给监控工具和脚本用。它回的不只是消息编号，还有**发出去没有**（`status` / `delivered`）——调用方需要靠它决定要不要重发（[ADR 0009](./docs/adr/0009-bark-group-and-delivery-result.md)）。
+- 一条消息可以带一个可选的 Bark 通知分组（`bark_group`），只对认 `group` 查询参数的通道（Bark）生效，在手机上把通知折叠成一组；不认的通道地址原样送出、消息照发。服务只负责带，不负责定，也不做归并或路由（[ADR 0009](./docs/adr/0009-bark-group-and-delivery-result.md)）。
 - 每条消息可以带一个优先级（`low` / `normal` / `high` / `urgent`）。服务只负责把它**带到通道上**，级别由调用方定；仍然不做抑制与静默（[ADR 0005](./docs/adr/0005-carry-priority-in-channel-address.md)）。
-- 每条通道只投一次，**服务不替调用方重试**：重发是调用方的策略（[ADR 0008](./docs/adr/0008-deliver-once-no-retry.md)）。通道之间并发发送。失败就记一条日志，不改走别的通道。
+- 每条通道只投一次，**服务不替调用方重试**：重发是调用方的策略（[ADR 0010](./docs/adr/0010-deliver-once-no-retry.md)）。通道之间并发发送。失败就记一条日志，不改走别的通道。
 - 时区固定 `Asia/Shanghai`。时间落在过去就直接报错，不静默改成“现在发”。
 - 排期跨度不设上限。
 - 反向代理不做，只预留路径。
-- 转发层用 Apprise 库（在自己进程里 import），不用 Apprise API 容器。一个容器。
+- 转发层用 Apprise 库（在自己进程里 import），不用 Apprise API 容器。一个容器。企业微信机器人不走 Apprise 插件，直接发 markdown 并校验 `errcode`。
 - 已发消息的保留：数据库文件超过 10 MB 时，删最旧的已发、已取消、失败消息，降到 8 MB 以下。未发消息永不删（所以可删的都删完仍超限时，就以现状为止）。
 - 没有启用中的通道时，消息算“失败”，不算“已发”（失败原因写进记录）。
 - 公网端口上不提供 OAuth 发现端点，只支持静态 bearer 令牌。

@@ -1,7 +1,11 @@
-# 分组也是消息级参数；投递结果从响应体回给调用方
+# Bark 通知分组也是消息级参数；投递结果从响应体回给调用方
 
 两条 2026-11-18 的决策，一起写在这里，因为它们来自同一个需求：**让 Stable Pool 的告警从
 「直连 Bark」改成「走 notify-hub」**。要迁移成功，notify-hub 必须能承接两件它原来没有的事。
+
+> 2026-12-23 合并说明：通道分流用的 `group`（`life` / `work`）在 [ADR 0008](./0008-route-by-channel-group.md)
+> 里定稿，占用了 `group` 这个名字。为避免语义冲突，本 ADR 里的 Bark 通知分组对外字段改名为
+> `bark_group`；它在 Bark 地址里写入的查询参数仍然是 `group=…`。
 
 ## 背景
 
@@ -9,30 +13,35 @@
 调用方是从 asus-mac-block 仓库来的 Stable Pool 监控，它现在的实现（`tools/stable-pool/bark.mjs`）
 依赖两件本服务原来没有的能力：
 
-1. **分组**：Bark 的 `group=StablePool`，让名单维护建议和上网健康管控在手机上折叠成两组。
+1. **Bark 通知分组**：Bark 的 `group=StablePool`，让名单维护建议和上网健康管控在手机上折叠成两组。
 2. **送达判定**：只有 Bark 真的发成功了，它才把事件标成「已提醒」并停止重发。
    这条规则是 2026-11-15 一次事故的修复成果——投递前就写状态，通道抖一次告警就永久哑了。
 
 原来的 `{"id": ...}` 无法回答第 2 件事：通道全灭时它也是 `200 {"id": 7}`。
 
-## 决策一：`group` 是消息级参数，不是通道配置
+## 决策一：`bark_group` 是消息级参数，不是通道配置
 
-**做法**：`POST /notify` 接受可选字段 `group`，服务在把通道地址交给 Apprise 之前，
-把它翻译进地址的查询串——和 [ADR 0005](./0005-carry-priority-in-channel-address.md) 处理优先级的方式完全一样。
+**做法**：`POST /notify` 接受可选字段 `bark_group`，服务在把通道地址交给 Apprise 之前，
+把它翻译进 Bark 地址的查询串 `group=…`——和 [ADR 0005](./0005-carry-priority-in-channel-address.md)
+处理优先级的方式完全一样。
 
-**为什么不写在通道地址里**（这是被否决的替代）：`group` 是通道地址上的参数，把
+**为什么不写在通道地址里**（这是被否决的替代）：`group` 是 Bark 地址上的参数，把
 `?group=StablePool` 直接写进那条 Bark 通道，**所有经本服务发出的消息都会进同一个分组**，
 包括路由器 health-control 的「上网健康管控」。要让两类告警分开，就得再建一条同设备、不同 group
 的 Bark 通道，于是每条消息被推送两次。参数化是唯一不复制通道的解法。
 
 **边界照旧**：服务只负责**带**，不负责**定**。它不判断什么消息该进什么组，也不做归并或路由；
-不认分组的协议（ntfy、mailto…）地址原样送出，消息照发。
+不认 Bark 通知分组的协议（ntfy、mailto、企业微信…）地址原样送出，消息照发。
 
 校验：不给或给空白 => 不改地址；超过 64 字符、含控制字符、**不是字符串** => `400`，不静默截断、
 不改写、不用 `str()` 把别的类型硬转成字面量。
 
-**不落库**：`messages` 表不加 `group` 列。它不影响重发、去重、排序，也不影响 `GET /messages`
-要回答的问题。`priority` 落库是因为排期消息到点还要用它；`group` 没有这个需求。
+**不落库**：`messages` 表不加 `bark_group` 列。它不影响重发、去重、排序，也不影响 `GET /messages`
+要回答的问题。`priority` 落库是因为排期消息到点还要用它；`bark_group` 没有这个需求。
+
+注意它和通道分流用的 `group`（[ADR 0008](./0008-route-by-channel-group.md)）是两回事：
+`group` 决定发给哪些具体通道、会解析成通道编号写进 `messages.channels`；
+`bark_group` 只决定 Bark 在手机上把通知折叠到哪一组，不参与路由。
 
 ## 决策二：投递结果放进响应体，不改 HTTP 状态码
 
@@ -54,14 +63,14 @@
 **取舍：宁可重复，不可丢失。** 部分通道失败也算 `delivered: false`。代价是调用方可能多推一次
 （噪音）；反过来则是**丢告警**，那是监控最坏的失败模式。
 
-**等待时间**：这个请求是同步的，要等所有通道发完才回。通道之间并发（[ADR 0008](./0008-deliver-once-no-retry.md)），
+**等待时间**：这个请求是同步的，要等所有通道发完才回。通道之间并发（[ADR 0010](./0010-deliver-once-no-retry.md)），
 所以最坏耗时 ≈ 最慢那条通道的一次尝试（Apprise 单次超时 5 秒），调用方给 10 秒就够。
-（本 ADR 最初写的是「等重试跑完、最坏几十秒」，那条已被 ADR 0008 推翻。）
+（本 ADR 最初写的是「等重试跑完、最坏几十秒」，那条已被 ADR 0010 推翻。）
 
 ## 后果
 
-- 加第三个通道参数（sound、image…）时，照 `apply_group` 的形状加，不需要新机制。
-- `channel_params.py`（2026-11-18 由 `priority.py` 改名）现在同时管优先级与分组——
+- 加第三个通道参数（sound、image…）时，照 `apply_bark_group` 的形状加，不需要新机制。
+- `channel_params.py`（2026-11-18 由 `priority.py` 改名）现在同时管优先级与 Bark 通知分组——
   两个参数共用同一套「翻译进地址」的机械动作。
 - 调用方从此可以按 `delivered` 决定重发，不再依赖「HTTP 200 = 成功」这种错误假设。
 - **没有 dead-man's switch 的问题没变**：通道整体失效时，本服务照常记录失败，
@@ -69,6 +78,6 @@
 
 ## 不做
 
-- 不做按通道分流（那需要通道标识，见 spec「预留：按通道分流」）。
-- 不给 MCP 的 `send_message` / `schedule_message` 开放 `group`（与 `priority` 一致，等有真实需求再加）。
-- 不把 `group` 加进 `messages` 表。
+- 不按 Bark 通知分组选通道（通道分流是 `group` 的职责，见 ADR 0008）。
+- 不给 MCP 的 `send_message` / `schedule_message` 开放 `bark_group`（与 `priority` 一致，等有真实需求再加）。
+- 不把 `bark_group` 加进 `messages` 表。

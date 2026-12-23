@@ -5,7 +5,7 @@
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from notify_hub.forwarder import ChannelDelivery
 from notify_hub.store import STATUS_CANCELLED, STATUS_FAILED, STATUS_SENT, Store
@@ -18,13 +18,19 @@ TARGET_BYTES = 20 * 1024
 def fill_messages(store, count, *, status=STATUS_SENT, body="正文"):
     """造 count 条已尝试发送的消息，返回编号列表。"""
     ids = []
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     for i in range(count):
+        # 明确写入递增的创建时间，避免真实系统时钟回拨让“最旧优先”的断言抖动。
+        created_at = (base + timedelta(seconds=i)).strftime(
+            "%Y-%m-%dT%H:%M:%S+00:00"
+        )
         ids.append(
             store.add_message(
                 f"标题{i}",
                 body,
                 status,
                 [ChannelDelivery(channel_id=1, success=True)],
+                created_at=created_at,
             )
         )
     return ids

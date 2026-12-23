@@ -1,15 +1,27 @@
 """转发层：把一条消息送到多个通道。
 
-真正的发送通过 Apprise 库完成；测试注入假的转发层出口。
+真正的发送通过 Apprise 库完成（企业微信机器人走直连校验）；测试注入假的转发层出口。
 """
 
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from typing import Protocol
 
 import anyio
 import apprise
 
-from notify_hub.channel_params import DEFAULT_LEVEL, apply_group, apply_priority
+from notify_hub.channel_params import (
+    DEFAULT_LEVEL,
+    apply_bark_group,
+    apply_priority,
+)
+
+WECOM_WEBHOOK_URL = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={key}"
+WECOM_MARKDOWN_LIMIT_BYTES = 4096
+WECOM_TRUNCATE_MARKER = "\n\n> ...(截断)"
 
 
 @dataclass(frozen=True)
@@ -33,9 +45,12 @@ class ChannelDelivery:
 class Forwarder(Protocol):
     """转发层出口。每个通道每次尝试调用一次。
 
-    `group` 是**可选**的消息级参数，代表「这条消息想归到哪个通知分组」。它不是所有
-    通道都有的概念（Bark 有、ntfy 没有），所以实现方必须做到：不认这个参数的通道
-    照常发送，只是不带上它——**绝不能因为某条通道没有分组就把消息丢掉或报错**。
+    `bark_group` 是**可选**的消息级参数，代表「这条消息想归到哪个 Bark 通知分组」。
+    它不是所有通道都有的概念（Bark 有、ntfy 没有），所以实现方必须做到：不认这个参数
+    的通道照常发送，只是不带上它——**绝不能因为某条通道没有通知分组就把消息丢掉或报错**。
+
+    它和分流用的通道分组 `group`（life / work）不是同一件事：通道分组在入口层已经
+    解析成具体通道，不会传到转发层。
     """
 
     def send(
@@ -44,27 +59,63 @@ class Forwarder(Protocol):
         title: str,
         body: str,
         priority: str,
-        group: str | None = None,
+        bark_group: str | None = None,
     ) -> DeliveryResult: ...
 
 
-class AppriseForwarder:
-    """真实的转发层出口：用 Apprise 库发送。
+def _is_wecom_bot_url(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "wecombot":
+        return True
+    return parts.hostname == "qyapi.weixin.qq.com" and "/cgi-bin/webhook/send" in parts.path
 
+
+def _wecom_key(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "wecombot":
+        return parts.netloc or (
+            urllib.parse.parse_qs(parts.query).get("key") or [""]
+        )[0]
+    return (urllib.parse.parse_qs(parts.query).get("key") or [""])[0]
+
+
+def _wecom_content(title, body):
+    clean_title = " ".join((title or "").splitlines()).strip()
+    clean_body = (body or "").rstrip("\n")
+    if clean_title and clean_body:
+        content = f"## {clean_title}\n\n{clean_body}"
+    else:
+        content = f"## {clean_title}" if clean_title else clean_body
+    raw = content.encode("utf-8")
+    if len(raw) <= WECOM_MARKDOWN_LIMIT_BYTES:
+        return content
+    marker = WECOM_TRUNCATE_MARKER
+    cut = max(0, WECOM_MARKDOWN_LIMIT_BYTES - len(marker.encode("utf-8")))
+    return raw[:cut].decode("utf-8", "ignore") + marker
+
+
+class AppriseForwarder:
+    """真实的转发层出口：普通通道用 Apprise 库发送，企微机器人走直连校验。
+
+    Apprise 的 wecombot 插件会丢掉标题，且 HTTP 200 时不检查企微 errcode；
+    所以 wecombot:// 与企微原生 webhook 地址由本类直接发 markdown 并校验 errcode。
     同步阻塞，由调用方放到线程池里执行。
     """
 
-    def __init__(self, timeout=5):
+    def __init__(self, timeout=5, opener=None):
         self._timeout = timeout
+        self._opener = opener or urllib.request.urlopen
 
-    def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, group=None):
+    def send(self, apprise_url, title, body, priority=DEFAULT_LEVEL, bark_group=None):
+        if _is_wecom_bot_url(apprise_url):
+            return self._send_wecom(apprise_url, title, body)
         # 两个参数都先翻译进通道地址：Apprise 没有消息级参数，见 channel_params 模块。
-        # apply_group 自己处理「这条通道不认分组」和「调用方没给分组」两种情况，
+        # apply_bark_group 自己处理「这条通道不认通知分组」和「调用方没给」两种情况，
         # 都是原样返回地址（消息照发），所以这里不需要分支。
-        url = apply_group(apply_priority(apprise_url, priority), group)
+        url = apply_bark_group(apply_priority(apprise_url, priority), bark_group)
         apprise_obj = apprise.Apprise()
         if not apprise_obj.add(url):
-            # 错误信息只回带原始地址：拼过参数的地址里可能有调用方给的分组值。
+            # 错误信息只回带原始地址：拼过参数的地址里可能有调用方给的通知分组值。
             return DeliveryResult(success=False, error=f"通道地址无效：{apprise_url}")
         with apprise_obj.notify(
             title=title, body=body, timeout=self._timeout
@@ -72,6 +123,39 @@ class AppriseForwarder:
             if result.status == apprise.AppriseResultStatus.SUCCESS:
                 return DeliveryResult(success=True)
             return DeliveryResult(success=False, error=self._failure_text(result))
+
+    def _send_wecom(self, apprise_url, title, body):
+        key = _wecom_key(apprise_url)
+        if not key:
+            return DeliveryResult(success=False, error="企微通道地址无效")
+        payload = {
+            "msgtype": "markdown",
+            "markdown": {"content": _wecom_content(title, body)},
+        }
+        request = urllib.request.Request(
+            WECOM_WEBHOOK_URL.format(key=key),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        try:
+            with self._opener(request, timeout=self._timeout) as response:
+                raw = response.read()
+            data = json.loads(raw.decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            return DeliveryResult(False, f"企微 HTTP {error.code}")
+        except Exception as error:
+            detail = str(error).replace(key, "***")
+            return DeliveryResult(False, f"企微请求失败：{detail}")
+        if not isinstance(data, dict):
+            return DeliveryResult(False, "企微返回的数据格式不正确")
+        errcode = data.get("errcode")
+        errmsg = str(data.get("errmsg") or "")
+        if errcode != 0:
+            return DeliveryResult(
+                False, f"企微返回错误：errcode={errcode}，errmsg={errmsg}"
+            )
+        return DeliveryResult(success=True)
 
     @staticmethod
     def _failure_text(result):
@@ -86,7 +170,7 @@ async def deliver(
     body,
     *,
     priority=DEFAULT_LEVEL,
-    group=None,
+    bark_group=None,
 ):
     """把一条消息发给每个通道，返回每个通道的结果（顺序与 channels 一致）。
 
@@ -105,7 +189,12 @@ async def deliver(
     async def send_one(index, channel):
         try:
             result = await anyio.to_thread.run_sync(
-                forwarder.send, channel.apprise_url, title, body, priority, group
+                forwarder.send,
+                channel.apprise_url,
+                title,
+                body,
+                priority,
+                bark_group,
             )
             succeeded, error = result.success, result.error
         except Exception as raised:

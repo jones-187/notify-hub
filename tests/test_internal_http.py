@@ -129,32 +129,35 @@ async def test_notify_reports_delivered_false_when_a_channel_fails(
     assert body["last_error"]
 
 
-async def test_notify_carries_group_to_the_forwarder(client, store, forwarder):
-    """分组是从 HTTP 入口一路带到转发层的；具体拼进地址是转发层的事（见 test_group.py）。"""
+async def test_notify_carries_bark_group_to_the_forwarder(client, store, forwarder):
+    """Bark 通知分组是从 HTTP 入口一路带到转发层的；具体拼进地址见 test_group.py。"""
     store.add_channel("fake://one")
     store.add_channel("fake://two")
 
     resp = await client.post(
         "/notify",
-        json={"title": "标题", "body": "正文", "group": "StablePool"},
+        json={"title": "标题", "body": "正文", "bark_group": "StablePool"},
         headers=AUTH,
     )
 
     assert resp.status_code == 200
-    assert [call.get("group") for call in forwarder.calls] == ["StablePool", "StablePool"]
+    assert [call.get("bark_group") for call in forwarder.calls] == [
+        "StablePool",
+        "StablePool",
+    ]
 
 
-async def test_notify_without_group_leaves_channel_address_untouched(
+async def test_notify_without_bark_group_leaves_channel_address_untouched(
     client, store, forwarder
 ):
-    """不传分组 = 行为完全不变（路由器那条链一个字段都不会少也不会多）。"""
+    """不传通知分组 = 行为完全不变（路由器那条链一个字段都不会少也不会多）。"""
     store.add_channel("bark://api.example.com/device-key")
 
     await client.post(
         "/notify", json={"title": "标题", "body": "正文"}, headers=AUTH
     )
 
-    assert "group" not in forwarder.calls[0]
+    assert "bark_group" not in forwarder.calls[0]
 
 
 async def test_notify_with_no_enabled_channel_is_not_delivered(client):

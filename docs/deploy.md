@@ -93,7 +93,7 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 ## 步骤 2：准备通道地址
 
-一个**通道**就是一条 Apprise URL。现在支持两种：
+一个**通道**就是一条 Apprise URL（企业微信机器人也支持企微原生 webhook 地址）。现在支持三种：
 
 - **Bark（iPhone）**：`bark://{host}/{device_key}`
   - `{host}`：Bark 服务器地址。用官方服务就填 `api.day.app`；自建就填自己的域名或
@@ -104,6 +104,11 @@ python -c "import secrets; print(secrets.token_hex(32))"
   - `{port}`：官方服务是 `443`（走 `ntfys://` 时端口可省），自建常见 `2586`。
   - 例：`ntfy://myuser:mypass@ntfy.sh:443/mytopic`
   - 自建例：`ntfy://myuser:mypass@192.168.1.10:2586/notify`
+- **企业微信机器人（公司通道）**：`wecombot://{webhook_key}`
+  - `{webhook_key}`：企微群机器人 webhook 地址里 `?key=` 后面的那串 key。
+  - 也可以直接填完整地址 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={webhook_key}`。
+  - 例：`wecombot://REPLACE_ME`
+  - 服务会直接发 markdown（标题写成 `## 标题`），并校验企微返回的 `errcode`。
 - **ntfy 就跟本服务跑在同一台机器上时，要特别小心**：容器**连不到宿主机的局域网 IP**
   （Docker Desktop 在 Windows / macOS 上的既有行为）。直接用
   `ntfy://192.168.1.10:2586/topic` 会超时。要改成：
@@ -113,8 +118,10 @@ python -c "import secrets; print(secrets.token_hex(32))"
   自己判断的方法：在容器里连宿主机 LAN IP 的任意已发布端口，**超时**就是这个原因；
   而绑 `0.0.0.0` 的服务用 `host.docker.internal` 能连上。
 
-一条消息会发给所有启用中的通道。以后加通道（例如企业微信），就是往通道表里插一行，
-不改代码、不重建镜像。
+通道按分组选择：不加 `groups` 时默认属于 `life` 分组（存量通道都是 `life`）；
+公司企微这类专用通道放进 `work` 分组（`groups=['work']`），需要时可以同时属于多个分组
+（`groups=['life', 'work']`）。不传 `group` 时发给 `life` 分组的启用通道；传 `group="work"` 只发
+`work` 分组的启用通道。以后加通道就是往通道表里插一行，不改代码、不重建镜像。
 
 > **自建通道与“人在外面”**：本服务是**寄件人**——它把消息交给通道服务端，再由通道
 > 服务端转给设备。所以自建的 Bark / ntfy 只在**内网可达**，设备一旦离开内网就收不到。
@@ -177,16 +184,40 @@ from notify_hub.store import Store
 s = Store('/data/notify.db')
 s.add_channel('bark://api.day.app/你的device_key')
 s.add_channel('ntfy://myuser:mypass@ntfy.sh:443/mytopic')
+s.add_channel('wecombot://你的webhook_key', groups=['work'])
 print('已添加，当前通道：')
 for c in s.list_enabled_channels():
-    print(c.id, c.apprise_url)
+    print(c.id, c.groups, c.apprise_url)
 "
 ```
 
 - 地址里有 `$`、`!` 等 shell 特殊字符时，注意引号；整条 `-c` 用双引号包住时，
   内部字符串用单引号。
-- 这条命令是追加，重复执行会重复加同一行。
+- 这条命令是追加，重复执行会重复加同一行；先查后加。
+- 不写 `groups` 的通道默认属于 `life` 分组；公司企微用 `groups=['work']`，
+  默认提醒（`life`）不会发给它。同一个通道可属于多个分组，例如 `groups=['life', 'work']`。
+- 存量通道（旧库里的行）升级后自动属于 `life`，默认发送行为不变。
+- 需要改某个通道的分组，用 `s.set_channel_groups(<通道编号>, ['life', 'work'])`。
 - 想临时关掉某个通道（例如换了手机），把它的 `enabled` 置 0 即可，不用重建容器。
+
+按通道分组发送（内网 `POST /notify` 或 MCP 的 `send_message` / `schedule_message`，可选参数 `group`）：
+
+```
+# 不传 group：发 life 分组（存量 Bark/ntfy）；只属于 work 的公司企微不会收到
+curl -X POST http://127.0.0.1:8081/notify ^
+  -H "Authorization: Bearer <令牌>" ^
+  -H "Content-Type: application/json" ^
+  -d "{\"title\":\"测试\",\"body\":\"来自 NAS\"}"
+
+# 传 group="work"：只发 work 分组（例如只发企微公司通道）
+curl -X POST http://127.0.0.1:8081/notify ^
+  -H "Authorization: Bearer <令牌>" ^
+  -H "Content-Type: application/json" ^
+  -d "{\"title\":\"测试\",\"body\":\"只发企微\",\"group\":\"work\"}"
+```
+
+分组不存在、为空、类型不对或分组下没有启用通道时返回 400（不写消息记录）；
+MCP 对应工具返回错误，不会静默改发 `life`。
 
 ## 步骤 6：看日志与健康检查
 
@@ -221,10 +252,13 @@ Apprise 单次超时 5 秒，但那不是硬上界：DNS 解析不在这个 time
 ⚠️ **服务不替你重试。** 一条通道一次尝试，失败就是失败（`delivered: false`）。
 要重发几次、隔多久，由你按自己的语义决定——只有你知道这条通知晚到还有没有意义。
 
-要发到指定分组：在请求体里加 `"group": "某个名字"`。同一组的通知在手机上折叠成一组。
+要发给指定通道分组：在请求体里加 `"group": "work"`（不传默认 `life`）。
 
-这个字段是**可选的，而且只有部分通道认它**（目前只有 Bark；ntfy 没有分组这个概念）。
-不填就不分组；填了也不会影响不认它的通道——那些通道照常收到消息，只是不带分组。
+要让 Bark 在手机上把通知折叠成一组，在请求体里加可选字段 `"bark_group": "某个名字"`。
+它和通道分组 `group` 是两回事：`bark_group` 不改发给谁，只翻译进 Bark 地址的 `group` 查询参数。
+
+`bark_group` 是**可选的，而且只有部分通道认它**（目前只有 Bark；ntfy、企业微信没有这个概念）。
+不填就不折叠；填了也不会影响不认它的通道——那些通道照常收到消息，只是不带通知分组。
 **缺这个字段绝不会导致消息发不出去。**
 
 查最近的消息：
@@ -405,7 +439,7 @@ docker compose up -d
   自检查。
 - **只有自建 ntfy 收不到，其它通道正常**：ntfy 和本服务在同一台机器时，容器回不到
   宿主机 LAN IP。见步骤 2 里的说明：ntfy 绑 `0.0.0.0`，地址用 `host.docker.internal`。
-- **Bark 偶尔失败**：Bark 走公网，网络抖动时会失败。**服务不重试**（见 ADR 0008），
+- **Bark 偶尔失败**：Bark 走公网，网络抖动时会失败。**服务不重试**（见 ADR 0010），
   所以一次抖动就是这条消息失败。偶尔一次不用管，频繁出现就要查那台机器的网络或代理。
   需要兜住抖动的是**调用方**：自己决定重试几次。
 - **pi 连不上 MCP**：依次确认穿透映射的是 8080、URL 里的路径是
