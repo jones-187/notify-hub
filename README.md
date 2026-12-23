@@ -13,7 +13,9 @@
 ## 已定
 
 - 只做通知。不做去重、不做静默，这两件事交给监控工具（[ADR 0004](./docs/adr/0004-delivery-only-no-dedup.md)）。
-- 通道要能扩展。现在有 Bark 和 ntfy，以后可能加企业微信。
+- 通道要能扩展。现在有 Bark、ntfy 和企业微信机器人，以后还能继续加。
+- 通道有可选的稳定名称，可以在调用时指定 `channels` 只发给其中几个；省略时发给默认通道，
+  没有默认通道时沿用旧行为发给所有启用中的通道。
 - iPhone 继续用 Bark。
 - 部署在 Windows NAS 上，用 Docker。
 - 时间由 AI 换算成绝对时间，再交给服务。
@@ -25,6 +27,8 @@
 - 入口给 AI 4 个工具：`send_message`、`schedule_message`、`list_messages`、`cancel_message`。不做“修改”，改一条等于取消旧的加新建一条。
 - 内网端口另开一个普通 HTTP 接口（`POST /notify`），给监控工具和脚本用。
 - 每条消息可以带一个优先级（`low` / `normal` / `high` / `urgent`）。服务只负责把它**带到通道上**，级别由调用方定；仍然不做抑制与静默（[ADR 0005](./docs/adr/0005-carry-priority-in-channel-address.md)）。
+- 通道可用名称选择，并可在通道表里标记一个默认通道；省略 `channels` 时发给默认通道
+  （见 [ADR 0007](./docs/adr/0007-route-by-named-channel-and-default.md)）。
 - 投递失败重试 3 次，仍然失败就记一条日志，不改走别的通道。
 - 时区固定 `Asia/Shanghai`。时间落在过去就直接报错，不静默改成“现在发”。
 - 排期跨度不设上限。

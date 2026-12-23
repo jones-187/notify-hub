@@ -102,10 +102,12 @@ def message_to_dict(message):
 
 @dataclass(frozen=True)
 class Channel:
-    """通道表的一行。apprise_url 就是这条通道的连接地址。"""
+    """通道表的一行。apprise_url 是连接地址，name 是可选的稳定名称。"""
 
     id: int
     apprise_url: str
+    name: str | None = None
+    is_default: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,8 +137,10 @@ class Store:
             """
             CREATE TABLE IF NOT EXISTS channels (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT,
                 apprise_url TEXT NOT NULL,
-                enabled INTEGER NOT NULL DEFAULT 1
+                enabled INTEGER NOT NULL DEFAULT 1,
+                is_default INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -167,19 +171,65 @@ class Store:
                 f" DEFAULT '{DEFAULT_LEVEL}'"
             )
 
-    def add_channel(self, apprise_url, enabled=True):
+        channel_columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(channels)")
+        }
+        if "name" not in channel_columns:
+            self._conn.execute("ALTER TABLE channels ADD COLUMN name TEXT")
+        if "is_default" not in channel_columns:
+            self._conn.execute(
+                "ALTER TABLE channels ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0"
+            )
+
+    def add_channel(self, apprise_url, enabled=True, *, name=None, default=False):
+        clean_name = None
+        if name is not None:
+            clean_name = str(name).strip()
+            if not clean_name:
+                raise ValueError("通道名称不能为空")
+            existing = self._conn.execute(
+                "SELECT id FROM channels WHERE name = ?", (clean_name,)
+            ).fetchone()
+            if existing is not None:
+                raise ValueError(f"通道名称已存在：{clean_name}")
+        if default:
+            self._conn.execute("UPDATE channels SET is_default = 0")
         cur = self._conn.execute(
-            "INSERT INTO channels (apprise_url, enabled) VALUES (?, ?)",
-            (apprise_url, 1 if enabled else 0),
+            "INSERT INTO channels (name, apprise_url, enabled, is_default)"
+            " VALUES (?, ?, ?, ?)",
+            (clean_name, apprise_url, 1 if enabled else 0, 1 if default else 0),
         )
         self._conn.commit()
         return cur.lastrowid
 
+    @staticmethod
+    def _channel_from_row(row):
+        return Channel(
+            id=row["id"],
+            apprise_url=row["apprise_url"],
+            name=row["name"],
+            is_default=bool(row["is_default"]),
+        )
+
     def list_enabled_channels(self):
         rows = self._conn.execute(
-            "SELECT id, apprise_url FROM channels WHERE enabled = 1 ORDER BY id"
+            "SELECT id, name, apprise_url, is_default FROM channels"
+            " WHERE enabled = 1 ORDER BY id"
         ).fetchall()
-        return [Channel(id=row["id"], apprise_url=row["apprise_url"]) for row in rows]
+        return [self._channel_from_row(row) for row in rows]
+
+    def list_channels(self):
+        rows = self._conn.execute(
+            "SELECT id, name, apprise_url, is_default FROM channels ORDER BY id"
+        ).fetchall()
+        return [self._channel_from_row(row) for row in rows]
+
+    def list_default_channels(self):
+        rows = self._conn.execute(
+            "SELECT id, name, apprise_url, is_default FROM channels"
+            " WHERE enabled = 1 AND is_default = 1 ORDER BY id"
+        ).fetchall()
+        return [self._channel_from_row(row) for row in rows]
 
     def get_channels(self, channel_ids):
         """按编号取启用中的通道，保持编号顺序去重。"""
@@ -188,11 +238,63 @@ class Store:
             return []
         placeholders = ",".join("?" for _ in ids)
         rows = self._conn.execute(
-            f"SELECT id, apprise_url FROM channels"
+            f"SELECT id, name, apprise_url, is_default FROM channels"
             f" WHERE enabled = 1 AND id IN ({placeholders}) ORDER BY id",
             ids,
         ).fetchall()
-        return [Channel(id=row["id"], apprise_url=row["apprise_url"]) for row in rows]
+        return [self._channel_from_row(row) for row in rows]
+
+    def get_channels_by_names(self, names):
+        """按名称取启用中的通道，保持调用方给的顺序去重。"""
+        if isinstance(names, (str, bytes)):
+            raise ValueError("channels 必须是通道名称列表")
+        clean_names = []
+        for raw in names:
+            if not isinstance(raw, str):
+                raise ValueError("通道名称必须是字符串")
+            name = raw.strip()
+            if not name:
+                raise ValueError("通道名称不能为空")
+            if name not in clean_names:
+                clean_names.append(name)
+        if not clean_names:
+            raise ValueError("channels 不能为空")
+        placeholders = ",".join("?" for _ in clean_names)
+        rows = self._conn.execute(
+            f"SELECT id, name, apprise_url, is_default FROM channels"
+            f" WHERE enabled = 1 AND name IN ({placeholders})",
+            clean_names,
+        ).fetchall()
+        by_name = {row["name"]: self._channel_from_row(row) for row in rows}
+        missing = [name for name in clean_names if name not in by_name]
+        if missing:
+            raise ValueError(f"通道不存在或未启用：{', '.join(missing)}")
+        return [by_name[name] for name in clean_names]
+
+    def resolve_channels(self, names=None):
+        """把调用方的通道选择解析成通道对象。
+
+        names 为 None 时优先用默认通道；没有默认通道就沿用旧行为，发给所有启用通道。
+        """
+        if names is None:
+            defaults = self.list_default_channels()
+            return defaults if defaults else self.list_enabled_channels()
+        return self.get_channels_by_names(names)
+
+    def set_default_channel(self, name):
+        """把指定名称的启用通道设为唯一默认通道。"""
+        clean_name = str(name).strip()
+        row = self._conn.execute(
+            "SELECT id FROM channels WHERE enabled = 1 AND name = ?", (clean_name,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"通道不存在或未启用：{clean_name}")
+        self._conn.execute("UPDATE channels SET is_default = 0")
+        self._conn.execute(
+            "UPDATE channels SET is_default = 1 WHERE id = ?", (row["id"],)
+        )
+        self._conn.commit()
+        return row["id"]
 
     def add_message(
         self,

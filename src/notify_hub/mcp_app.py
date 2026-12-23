@@ -51,6 +51,18 @@ MESSAGE_ID = Annotated[
     ),
 ]
 
+CHANNELS = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Optional channel names, for example [\"company\"] to send only to a "
+            "specific notification channel. 可选通道名称列表，例如 [\"company\"]。"
+            "省略时发给默认通道；没有配置默认通道时发给所有启用中的通道。"
+            "传入不存在或未启用的通道会返回错误。"
+        )
+    ),
+]
+
 # 静态共享令牌没有 OAuth 授权服务器；issuer_url 是 SDK 必填，这里给占位值。
 # resource_server_url 固定为 None：一旦给它非空值，SDK 就会自动注册一个免令牌的
 # OAuth 发现端点 /.well-known/oauth-protected-resource/mcp，多出规格没要求的公网暴露面。
@@ -102,23 +114,35 @@ def create_public_app(
     )
 
     @mcp.tool()
-    async def send_message(title: TITLE, body: BODY) -> dict:
+    async def send_message(
+        title: TITLE, body: BODY, channels: CHANNELS = None
+    ) -> dict:
         """Send a notification or reminder now.
 
-        立刻发送一条消息，不排期。发给所有启用中的通道。
+        立刻发送一条消息，不排期。默认发给默认通道；没有默认通道时发给所有启用中的通道。
+        可传 channels 指定通道名称，例如 channels=["company"] 只发企微公司通道。
 
         返回 {"id": 消息编号}。
         """
-        message_id = await send_now(store, forwarder, title, body, wait=wait)
+        try:
+            message_id = await send_now(
+                store, forwarder, title, body, channel_names=channels, wait=wait
+            )
+        except ValueError as error:
+            raise ToolError(str(error)) from None
         return {"id": message_id}
 
     @mcp.tool()
     async def schedule_message(
-        title: TITLE, body: BODY, scheduled_at: SCHEDULED_AT
+        title: TITLE,
+        body: BODY,
+        scheduled_at: SCHEDULED_AT,
+        channels: CHANNELS = None,
     ) -> dict:
         """Schedule a notification or reminder to be sent at a later time.
 
-        排期一条消息，到 scheduled_at 指定的绝对时间才发送，发给所有启用中的通道。
+        排期一条消息，到 scheduled_at 指定的绝对时间才发送。默认发给默认通道；
+        没有默认通道时发给所有启用中的通道。可传 channels 指定通道名称。
 
         排期跨度没有上限，服务重启后仍然有效。
         返回 {"id": 消息编号, "scheduled_at": 按 Asia/Shanghai 回显的发送时间}。
@@ -130,8 +154,12 @@ def create_public_app(
                 f"发送时间落在过去：{format_shanghai(scheduled)}"
                 f"，当前时间：{format_shanghai(current)}"
             )
+        try:
+            selected = store.resolve_channels(channels)
+        except ValueError as error:
+            raise ToolError(str(error)) from None
         message_id = store.schedule_message(
-            title, body, [c.id for c in store.list_enabled_channels()], scheduled
+            title, body, [c.id for c in selected], scheduled
         )
         return {"id": message_id, "scheduled_at": format_shanghai(scheduled)}
 

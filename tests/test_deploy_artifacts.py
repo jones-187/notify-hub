@@ -83,6 +83,8 @@ def test_deploy_doc_covers_required_steps():
         "PATH_PREFIX",  # 路径前缀（给反代预留位置）
         "bark://",
         "ntfy://",  # 准备并填通道地址
+        "wecombot://",  # 企业微信机器人通道
+        "channels",  # 按通道名称选择或默认通道
         "备份",  # 备份数据库文件
         "升级",  # 升级镜像
         "日志",  # 看日志

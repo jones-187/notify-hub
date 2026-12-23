@@ -47,6 +47,8 @@ def create_app(*, store, forwarder, token, path_prefix="", wait=anyio.sleep):
 
     请求体除 title / body 外可以带 priority 指定优先级
     （low / normal / high / urgent，默认 normal），见 priority 模块。
+    也可以带可选字段 channels（通道名称列表）；省略时发默认通道，
+    没有默认通道时发给所有启用通道。
     """
     prefix = normalize_prefix(path_prefix)
     healthz_path = f"{prefix}/healthz"
@@ -63,16 +65,20 @@ def create_app(*, store, forwarder, token, path_prefix="", wait=anyio.sleep):
         data = await request.json()
         try:
             priority = normalize_priority(data.get("priority"))
+            channels = data.get("channels")
+            if channels is not None and not isinstance(channels, list):
+                raise ValueError("channels 必须是通道名称列表")
+            message_id = await send_now(
+                store,
+                forwarder,
+                data["title"],
+                data["body"],
+                priority=priority,
+                channel_names=channels,
+                wait=wait,
+            )
         except ValueError as error:
             return JSONResponse({"error": str(error)}, status_code=400)
-        message_id = await send_now(
-            store,
-            forwarder,
-            data["title"],
-            data["body"],
-            priority=priority,
-            wait=wait,
-        )
         return JSONResponse({"id": message_id})
 
     routes = [

@@ -24,9 +24,21 @@ def summarize_deliveries(deliveries):
     return status, attempts, last_error
 
 
-async def send_now(store, forwarder, title, body, *, priority=DEFAULT_LEVEL, wait=anyio.sleep):
-    """把一条消息发给所有启用中的通道，返回消息编号。"""
-    channels = store.list_enabled_channels()
+async def send_now(
+    store,
+    forwarder,
+    title,
+    body,
+    *,
+    priority=DEFAULT_LEVEL,
+    channel_names=None,
+    wait=anyio.sleep,
+):
+    """把一条消息发给解析出的通道，返回消息编号。
+
+    channel_names 为 None 时走默认通道；没有默认通道则发给所有启用通道。
+    """
+    channels = store.resolve_channels(channel_names)
     deliveries = await deliver(
         forwarder, channels, title, body, priority=priority, wait=wait
     )
