@@ -118,8 +118,9 @@ python -c "import secrets; print(secrets.token_hex(32))"
   自己判断的方法：在容器里连宿主机 LAN IP 的任意已发布端口，**超时**就是这个原因；
   而绑 `0.0.0.0` 的服务用 `host.docker.internal` 能连上。
 
-通道可以不命名（旧行为），也可以起一个稳定名称（例如 `company`）并标记默认通道。
-不指定通道时发给默认通道；没有默认通道时发给所有启用中的通道。以后加通道就是往通道表里插一行，
+通道可以不命名（旧行为），也可以起一个稳定名称（例如 `company`）。存量通道默认属于默认通道集合；
+新增通道可以设 `default=False`，只做显式指定的专用通道（例如公司企微）。
+不指定通道时发给默认通道集合；没有默认通道时发给所有启用中的通道。以后加通道就是往通道表里插一行，
 不改代码、不重建镜像。
 
 > **自建通道与“人在外面”**：本服务是**寄件人**——它把消息交给通道服务端，再由通道
@@ -183,7 +184,7 @@ from notify_hub.store import Store
 s = Store('/data/notify.db')
 s.add_channel('bark://api.day.app/你的device_key', name='bark')
 s.add_channel('ntfy://myuser:mypass@ntfy.sh:443/mytopic', name='ntfy')
-s.add_channel('wecombot://你的webhook_key', name='company', default=True)
+s.add_channel('wecombot://你的webhook_key', name='company', default=False)
 print('已添加，当前通道：')
 for c in s.list_enabled_channels():
     print(c.id, c.name, c.is_default, c.apprise_url)
@@ -193,14 +194,15 @@ for c in s.list_enabled_channels():
 - 地址里有 `$`、`!` 等 shell 特殊字符时，注意引号；整条 `-c` 用双引号包住时，
   内部字符串用单引号。
 - 这条命令是追加，重复执行会重复加同一行；带 `name` 时重名会报错，先查后加。
-- `default=True` 会把这条通道标记为默认通道；已有通道可改用
-  `s.set_default_channel('company')` 切换默认通道。
+- 存量通道（旧库里的行）自动属于默认通道集合；`default=False` 表示这条通道不在默认集合里，
+  只在调用时显式传 `channels` 才发。公司企微通道用 `default=False`，默认提醒仍然走存量通道。
+- 需要把某条通道加入或移出默认集合，用 `s.set_channel_default('company', True/False)`。
 - 想临时关掉某个通道（例如换了手机），把它的 `enabled` 置 0 即可，不用重建容器。
 
 按通道发送（内网 `POST /notify` 或 MCP 的 `send_message` / `schedule_message`，可选参数 `channels`）：
 
 ```
-# 不传 channels：发默认通道（上面标了 default=True 的 company）；没有默认通道则发所有启用通道
+# 不传 channels：发默认通道集合（存量 Bark/ntfy）；company 设了 default=False，不会收到
 curl -X POST http://127.0.0.1:8081/notify ^
   -H "Authorization: Bearer <令牌>" ^
   -H "Content-Type: application/json" ^

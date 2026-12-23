@@ -57,7 +57,7 @@ CHANNELS = Annotated[
         description=(
             "Optional channel names, for example [\"company\"] to send only to a "
             "specific notification channel. 可选通道名称列表，例如 [\"company\"]。"
-            "省略时发给默认通道；没有配置默认通道时发给所有启用中的通道。"
+            "省略时发给默认通道集合；没有配置默认通道时发给所有启用中的通道。"
             "传入不存在或未启用的通道会返回错误。"
         )
     ),
@@ -119,7 +119,7 @@ def create_public_app(
     ) -> dict:
         """Send a notification or reminder now.
 
-        立刻发送一条消息，不排期。默认发给默认通道；没有默认通道时发给所有启用中的通道。
+        立刻发送一条消息，不排期。默认发给默认通道集合；没有默认通道时发给所有启用中的通道。
         可传 channels 指定通道名称，例如 channels=["company"] 只发企微公司通道。
 
         返回 {"id": 消息编号}。
@@ -141,7 +141,7 @@ def create_public_app(
     ) -> dict:
         """Schedule a notification or reminder to be sent at a later time.
 
-        排期一条消息，到 scheduled_at 指定的绝对时间才发送。默认发给默认通道；
+        排期一条消息，到 scheduled_at 指定的绝对时间才发送。默认发给默认通道集合；
         没有默认通道时发给所有启用中的通道。可传 channels 指定通道名称。
 
         排期跨度没有上限，服务重启后仍然有效。
