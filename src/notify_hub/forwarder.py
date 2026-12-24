@@ -91,9 +91,14 @@ def _wecom_key(url):
     return (urllib.parse.parse_qs(parts.query).get("key") or [""])[0]
 
 
+def _escape_markdown_backslashes(text):
+    """企微 markdown 把单个反斜杠当转义符吃掉，正文里要写两遍才能显示。"""
+    return text.replace("\\", "\\\\")
+
+
 def _wecom_content(title, body):
-    clean_title = " ".join((title or "").splitlines()).strip()
-    clean_body = (body or "").rstrip("\n")
+    clean_title = " ".join(_escape_markdown_backslashes(title or "").splitlines()).strip()
+    clean_body = _escape_markdown_backslashes(body or "").rstrip("\n")
     if clean_title and clean_body:
         content = f"## {clean_title}\n\n{clean_body}"
     else:

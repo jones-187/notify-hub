@@ -292,6 +292,27 @@ def test_wecom_forwarder_sends_markdown_and_checks_errcode():
     }
 
 
+def test_wecom_forwarder_escapes_backslashes_for_markdown():
+    captured = {}
+
+    def opener(request, timeout):
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        return FakeWeComResponse({"errcode": 0, "errmsg": "ok"})
+
+    forwarder = AppriseForwarder(opener=opener)
+    result = forwarder.send(
+        "wecombot://demo-key",
+        r"路径 C:\Tools",
+        r"git -C C:\projects_fast\laser-pilot\wliotserver push",
+    )
+
+    assert result.success is True
+    assert captured["body"]["markdown"]["content"] == (
+        "## 路径 C:\\\\Tools\n\n"
+        "git -C C:\\\\projects_fast\\\\laser-pilot\\\\wliotserver push"
+    )
+
+
 def test_wecom_forwarder_fails_when_errcode_is_nonzero():
     def opener(request, timeout):
         return FakeWeComResponse({"errcode": 93000, "errmsg": "invalid webhook"})
