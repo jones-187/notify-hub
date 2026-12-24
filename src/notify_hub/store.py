@@ -68,7 +68,7 @@ def parse_scheduled_at(text):
 
 
 def message_summary(message):
-    """列表里一条消息的对外形状：编号、发送时间、标题、状态。
+    """列表里一条消息的对外形状：编号、发送时间、标题、正文、状态。
 
     发送时间按 Asia/Shanghai 呈现，库里存的仍是 UTC。
     只有失败的消息才带上失败原因；成功的记录不带，不把返回形状撑大。
@@ -79,6 +79,7 @@ def message_summary(message):
             datetime.fromisoformat(message.scheduled_at)
         ),
         "title": message.title,
+        "body": message.body,
         "status": message.status,
     }
     if message.status == STATUS_FAILED:

@@ -27,16 +27,18 @@ async def test_list_messages_shows_pending_then_recently_sent_with_fields(mcp, s
     assert result["isError"] is False
     messages = mcp.json(result)["messages"]
     assert [message["id"] for message in messages] == [pending_id, sent_id]
-    # 未发的消息：编号、发送时间、标题、状态
+    # 未发的消息：编号、发送时间、标题、正文、状态
     assert messages[0] == {
         "id": pending_id,
         "scheduled_at": "2026-10-13T09:00:00+08:00",
         "title": "稍后",
+        "body": "正文",
         "status": "未发",
     }
     # 最近已发的消息也在列表里
     assert messages[1]["id"] == sent_id
     assert messages[1]["title"] == "立刻"
+    assert messages[1]["body"] == "正文"
     assert messages[1]["status"] == "已发"
     assert messages[1]["scheduled_at"].endswith("+08:00")
 
