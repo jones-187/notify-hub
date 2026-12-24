@@ -24,7 +24,8 @@
   之后改默认通道不会改变已经排好的消息目标。
 - 企业微信机器人通道支持 `wecombot://{webhook_key}` 和企微原生 webhook 地址：
   转发层直接调用企微 webhook，发送 markdown（标题写成 `## 标题`）并校验返回的 `errcode`，
-  不依赖 Apprise 的 wecombot 插件。
+  不依赖 Apprise 的 wecombot 插件。标题和正文里的反斜杠按 markdown 规则写成两个
+  （`\` → `\\`），否则企微会把单个反斜杠当转义符吃掉，Windows 路径显示不完整。
 
 ## 为什么企微不走 Apprise 插件
 

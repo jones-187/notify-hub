@@ -28,7 +28,7 @@
 - 转发层用 Apprise，排期层和入口自己写（[ADR 0001](./docs/adr/0001-use-apprise-for-fanout-own-scheduler.md)）。
 - 对公网只暴露入口一个地址，并且每次请求都要带令牌（[ADR 0002](./docs/adr/0002-expose-only-the-ingress.md)）。
 - 内网穿透用节点小宝。已确认：有 HTTPS，带宽 2 Mbps。
-- 入口给 AI 4 个工具：`send_message`、`schedule_message`、`list_messages`、`cancel_message`。不做“修改”，改一条等于取消旧的加新建一条。
+- 入口给 AI 4 个工具：`send_message`、`schedule_message`、`list_messages`、`cancel_message`。不做“修改”，改一条等于取消旧的加新建一条。`list_messages` 每条返回编号、发送时间、标题、正文和状态（失败的另带 `last_error`），以便确认排了什么内容。
 - 内网端口另开一个普通 HTTP 接口（`POST /notify`），给监控工具和脚本用。它回的不只是消息编号，还有**发出去没有**（`status` / `delivered`）——调用方需要靠它决定要不要重发（[ADR 0009](./docs/adr/0009-bark-group-and-delivery-result.md)）。
 - 一条消息可以带一个可选的 Bark 通知分组（`group`，保持原有字段兼容既有调用方），只对认 `group` 查询参数的通道（Bark）生效，在手机上把通知折叠成一组；不认的通道地址原样送出、消息照发。服务只负责带，不负责定，也不做归并或路由（[ADR 0009](./docs/adr/0009-bark-group-and-delivery-result.md)）。`group` 与推送范围 `scope` 是两回事，可以同时传。
 - 每条消息可以带一个优先级（`low` / `normal` / `high` / `urgent`）。服务只负责把它**带到通道上**，级别由调用方定；仍然不做抑制与静默（[ADR 0005](./docs/adr/0005-carry-priority-in-channel-address.md)）。
@@ -36,7 +36,7 @@
 - 时区固定 `Asia/Shanghai`。时间落在过去就直接报错，不静默改成“现在发”。
 - 排期跨度不设上限。
 - 反向代理不做，只预留路径。
-- 转发层用 Apprise 库（在自己进程里 import），不用 Apprise API 容器。一个容器。企业微信机器人不走 Apprise 插件，直接发 markdown 并校验 `errcode`。
+- 转发层用 Apprise 库（在自己进程里 import），不用 Apprise API 容器。一个容器。企业微信机器人不走 Apprise 插件，直接发 markdown 并校验 `errcode`；标题和正文里的反斜杠按 markdown 规则转义（`\` → `\\`），避免 Windows 路径被企微吃掉。
 - 已发消息的保留：数据库文件超过 10 MB 时，删最旧的已发、已取消、失败消息，降到 8 MB 以下。未发消息永不删（所以可删的都删完仍超限时，就以现状为止）。
 - 没有启用中的通道时，消息算“失败”，不算“已发”（失败原因写进记录）。
 - 公网端口上不提供 OAuth 发现端点，只支持静态 bearer 令牌。
