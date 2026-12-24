@@ -2,7 +2,7 @@
 
 自建的提醒与通知服务。目标：让 AI 在指定的时间，把一条消息发到我的所有设备。
 
-状态：**代码已写完，本地测试全绿（2026-12-23）**。部署步骤见 [docs/deploy.md](./docs/deploy.md)。
+状态：**代码已实现，已在 NAS 上部署运行（2026-12-24 更新）**。部署步骤见 [docs/deploy.md](./docs/deploy.md)。
 
 规格见 [.scratch/notify-hub/spec.md](./.scratch/notify-hub/spec.md)，工单见 [.scratch/notify-hub/issues/](./.scratch/notify-hub/issues/)。
 
